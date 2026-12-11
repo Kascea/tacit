@@ -1,6 +1,5 @@
 # yaml-language-server: $schema=https://raw.githubusercontent.com/Kascea/tacit/main/tacit.schema.json
 # Settings, then the rules. Paths are relative to this folder.
-provider: typesafe
 model: jev-1.13.0
 maxCostUsd: 0.05 # stop before a run would cost more
 

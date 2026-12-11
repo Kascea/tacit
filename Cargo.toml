@@ -1,15 +1,11 @@
-[workspace]
-resolver = "3"
-members = ["crates/*"]
-
-[workspace.package]
+[package]
+name = "tacit"
+description = "Lint rules for the judgment calls your linter can't make"
 version = "0.1.0"
 edition = "2024"
 publish = false
 
-[workspace.dependencies]
-tacit-core = { path = "crates/tacit-core" }
-tacit-providers = { path = "crates/tacit-providers" }
+[dependencies]
 anyhow = "1"
 ast-grep-config = "0.51.3"
 ast-grep-core = "0.51.3"

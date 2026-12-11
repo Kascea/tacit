@@ -70,8 +70,8 @@ tacit --coverage                          # also list every file that was not as
 tacit eval                                # check the rules against their labeled examples
 ```
 
-A run sends each file a rule applies to to the configured provider. List files that must never be
-sent under `privacy.exclude` in `tacit.yaml`.
+A run sends each file a rule applies to to TypeSafe. List files that must never be sent under
+`privacy.exclude` in `tacit.yaml`.
 
 ### What a run does
 
@@ -162,7 +162,6 @@ One file, `tacit.yaml`, holds the settings and the rules:
 
 ```yaml
 # yaml-language-server: $schema=https://raw.githubusercontent.com/Kascea/tacit/main/tacit.schema.json
-provider: typesafe
 model: jev-1.13.0                         # always a pinned version
 maxCostUsd: 0.50                          # stop before a run would cost more
 longContext: false                        # true allows files up to 262,000 tokens
@@ -184,7 +183,7 @@ rules:
       - { file: src/WarehouseClient.cs, in: ReleaseAsync, expect: pass }
 ```
 
-`provider` and `model` are required, and so are each rule's `id` and `question`. Phrase the
+`model` is required, and so are each rule's `id` and `question`. Phrase the
 question so that "yes" means there is a problem. The first line lets editors with YAML support,
 such as VS Code with the Red Hat YAML extension, complete fields and flag mistakes as you type.
 
@@ -228,22 +227,21 @@ rules:
 
 Tacit loads every `tacit.yaml` in the project, so running it from any folder applies the same
 rules. Rule ids must be unique across all of them. A subfolder whose `tacit.yaml` has its own
-`provider` is a separate project, and is not checked from the folders above it.
+`model` is a separate project, and is not checked from the folders above it.
 
 ### Mistakes in tacit.yaml
 
-Tacit checks every `tacit.yaml` before it sends anything. It shows every mistake at once, each at
-its line, with what was expected, then exits with code 2:
+Tacit checks every `tacit.yaml` before it sends anything. It stops at the first mistake, shows it
+at its line with what was expected, and exits with code 2:
 
 ```
-  × rule `b`: unknown field `severty`
-   ╭─[tacit.yaml:7:5]
- 6 │     question: Q?
- 7 │     severty: error
-   ·     ───────
-   ╰────
-  help: did you mean `severity`? a rule can have: id, question, check, files, languages, match,
-        message, report, escalate, severity, examples
+tacit: tacit.yaml: line 8 column 5: unknown field `severty`, expected one of id, question, check, files, languages, match, message, report, escalate, severity, examples
+ --> tacit.yaml:8:5
+  |
+6 |   - id: b
+7 |     question: Q?
+8 |     severty: error
+  |     ^ unknown field `severty`, expected one of id, question, check, files, languages, match, message, report, escalate, severity, examples
 ```
 
 ## Checking the rules

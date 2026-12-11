@@ -3,10 +3,10 @@
 use std::collections::BTreeMap;
 use std::time::Duration;
 
+use crate::provider::{Answer, Answers, Limits, Provider, Question};
 use anyhow::{Context, Result, bail, ensure};
 use serde::Deserialize;
 use serde_json::{Value, json};
-use tacit_core::provider::{Answer, Answers, Limits, Provider, Question};
 
 pub const DEFAULT_BASE_URL: &str = "https://api.typesafe.ai";
 
@@ -52,6 +52,19 @@ struct Failure {
 }
 
 impl TypeSafe {
+    /// The client for `model`. Credentials come from the environment only.
+    pub fn from_env(model: &str, long_context: bool) -> Result<Self> {
+        let key = std::env::var("TYPESAFE_API_KEY")
+            .ok()
+            .filter(|key| !key.trim().is_empty())
+            .context("TYPESAFE_API_KEY is not set (use --replay to judge from the cache only)")?;
+        // Deliberately not a config setting: a pull request could use it
+        // to send the API key and the code to another server.
+        let base_url =
+            std::env::var("TYPESAFE_BASE_URL").unwrap_or_else(|_| DEFAULT_BASE_URL.to_string());
+        Ok(Self::new(&base_url, key.trim(), model, long_context))
+    }
+
     /// `long_context` raises the limits to 262k tokens a request, at the same
     /// price per token: https://docs.typesafe.ai/go/models.md#long-context
     pub fn new(base_url: &str, api_key: &str, model: &str, long_context: bool) -> Self {

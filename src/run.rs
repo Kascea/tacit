@@ -5,7 +5,7 @@
 //! `escalate`, ask which line shows it: the lines are numbered, and a Choice
 //! question picks among them (TypeSafe's line-by-line search).
 
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap};
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
@@ -32,6 +32,44 @@ pub enum Outcome {
     Review,
 }
 
+/// The model's answer about one candidate.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Verdict {
+    /// The probability that the candidate breaks its rule.
+    pub score: f64,
+    /// The model that answered.
+    pub model: String,
+    /// Answered from the cache, at no cost.
+    pub cached: bool,
+    /// The lines the model pointed at, most likely first, with its
+    /// probability for each. Empty when it was not asked where.
+    pub located: Vec<(Range, f64)>,
+}
+
+/// Why a candidate has no verdict. It did not pass: nobody judged it.
+#[derive(Debug, Clone, PartialEq)]
+pub enum NotJudged {
+    /// The model call failed, for this reason.
+    Failed(String),
+    /// Left out to stay within `maxCostUsd`.
+    OverBudget,
+    /// Too large for one request to the model.
+    TooLarge,
+    /// Not in the cache during `--replay`.
+    NotCached,
+}
+
+#[derive(Debug, Default)]
+pub struct Report {
+    /// One for each candidate, in the order given.
+    pub verdicts: Vec<Result<Verdict, NotJudged>>,
+    /// The distinct reasons for failed calls, including ones asking where.
+    pub errors: Vec<String>,
+    /// Billed input tokens of this run; cached answers cost nothing.
+    pub input_tokens: u64,
+    pub cost_usd: f64,
+}
+
 #[derive(Debug, Clone)]
 pub struct Finding {
     pub rule: String,
@@ -50,44 +88,50 @@ pub struct Finding {
     pub model: String,
 }
 
-#[derive(Debug, Default)]
-pub struct Report {
-    pub findings: Vec<Finding>,
-    /// Candidates with a verdict, cached or new.
-    pub judged: usize,
-    pub cached: usize,
-    /// Left out to stay within `maxCostUsd`.
-    pub over_budget: usize,
-    /// Too large for one request to the model.
-    pub too_large: usize,
-    pub too_large_files: Vec<String>,
-    /// Not in the cache during `--replay`.
-    pub not_cached: usize,
-    /// Candidates without a verdict because a model call failed.
-    pub failed: usize,
-    /// The distinct reasons for failed calls, including ones asking where.
-    pub errors: Vec<String>,
-    /// Billed input tokens of this run; cached answers cost nothing.
-    pub input_tokens: u64,
-    pub cost_usd: f64,
-    /// The score of each candidate, in the order given; `None` if not judged.
-    pub scores: Vec<Option<f64>>,
-    /// For each candidate, the lines the model pointed at, if it was asked.
-    pub located: Vec<Option<Vec<usize>>>,
-}
-
 impl Report {
-    pub fn count(&self, outcome: Outcome) -> usize {
-        self.findings
+    /// The candidates whose model call failed.
+    pub fn failed(&self) -> usize {
+        self.verdicts
             .iter()
-            .filter(|f| f.outcome == outcome)
+            .filter(|verdict| matches!(verdict, Err(NotJudged::Failed(_))))
             .count()
     }
 
-    fn error(&mut self, error: &str) {
-        if !self.errors.iter().any(|known| known == error) {
-            self.errors.push(error.to_string());
+    /// What to report about `candidates`, the ones judged, by file and line.
+    pub fn findings(&self, rules: &[Rule], candidates: &[Candidate]) -> Vec<Finding> {
+        let mut findings = Vec::new();
+        for (candidate, verdict) in candidates.iter().zip(&self.verdicts) {
+            let Ok(verdict) = verdict else {
+                continue;
+            };
+            let rule = rule_of(rules, candidate);
+            let Some(outcome) = decide(rule, verdict.score) else {
+                continue;
+            };
+            let (range, also, located) = match verdict.located.split_first() {
+                Some(((range, probability), rest)) => (
+                    *range,
+                    rest.iter().map(|(range, _)| *range).collect(),
+                    Some(*probability),
+                ),
+                None => (candidate.range, Vec::new(), None),
+            };
+            findings.push(Finding {
+                rule: rule.id.clone(),
+                outcome,
+                message: rule.message.as_ref().unwrap_or(&rule.question).clone(),
+                file: candidate.file.clone(),
+                range,
+                also,
+                located,
+                score: verdict.score,
+                report: rule.report,
+                escalate: rule.escalate,
+                model: verdict.model.clone(),
+            });
         }
+        findings.sort_by(|a, b| (&a.file, a.range, &a.rule).cmp(&(&b.file, b.range, &b.rule)));
+        findings
     }
 }
 
@@ -105,6 +149,14 @@ pub fn decide(rule: &Rule, score: f64) -> Option<Outcome> {
     }
 }
 
+/// Every candidate comes from one of the rules.
+fn rule_of<'r>(rules: &'r [Rule], candidate: &Candidate) -> &'r Rule {
+    rules
+        .iter()
+        .find(|rule| rule.id == candidate.rule)
+        .expect("every candidate comes from a rule")
+}
+
 /// Judge `candidates`. Without a `provider` only the cache is used (`--replay`).
 /// Every candidate must come from one of `rules`.
 pub fn judge(
@@ -115,150 +167,104 @@ pub fn judge(
     provider: Option<&dyn Provider>,
     max_cost_usd: f64,
 ) -> Result<Report> {
-    let rules: HashMap<&str, &Rule> = rules.iter().map(|rule| (rule.id.as_str(), rule)).collect();
-    let rule_of = |candidate: &Candidate| rules[candidate.rule.as_str()];
+    let question = |candidate: &Candidate| rule_of(rules, candidate).question.as_str();
     let mut asker = Asker {
         cache,
         provider,
         max_cost_usd,
         estimated_usd: 0.0,
+        report: Report::default(),
     };
-    let mut report = Report::default();
 
     // Step 1: does each piece break its rule?
-    let asks: Vec<Ask> = candidates
+    let asks = candidates
         .iter()
         .map(|candidate| {
-            let question = Question::Noul {
-                instructions: rule_of(candidate).question.clone(),
-            };
-            Ask::new(model, candidate.state.clone(), question)
+            let instructions = question(candidate).to_string();
+            Ask::new(
+                model,
+                candidate.state.clone(),
+                Question::Noul { instructions },
+            )
         })
         .collect();
-    let keys: Vec<String> = asks.iter().map(|ask| ask.key.clone()).collect();
-    let answered = asker.answer(asks, &mut report)?;
-    let mut models = Vec::new();
-    for (candidate, key) in candidates.iter().zip(&keys) {
-        models.push(
-            answered
-                .models
-                .get(key)
-                .cloned()
-                .unwrap_or_else(|| model.to_string()),
-        );
-        let score = match answered.answers.get(key) {
-            Some(Answer::Noul(probability)) => Some(*probability),
-            _ => None,
-        };
-        report.scores.push(score);
-        if score.is_some() {
-            report.judged += 1;
-            report.cached += usize::from(answered.cached.contains(key));
-        } else if let Some(error) = answered.failed.get(key) {
-            report.failed += 1;
-            report.error(error);
-        } else if answered.too_large.contains(key) {
-            report.too_large += 1;
-            if !report.too_large_files.contains(&candidate.file) {
-                report.too_large_files.push(candidate.file.clone());
-            }
-        } else if answered.over_budget.contains(key) {
-            report.over_budget += 1;
-        } else {
-            report.not_cached += 1;
-        }
-    }
+    let mut verdicts: Vec<Result<Verdict, NotJudged>> = asker
+        .answer(asks)?
+        .into_iter()
+        .map(|got| match got? {
+            Got {
+                answer: Answer::Noul(score),
+                model,
+                cached,
+            } => Ok(Verdict {
+                score,
+                model,
+                cached,
+                located: Vec::new(),
+            }),
+            _ => Err(NotJudged::Failed(
+                "the model gave the wrong type of answer".into(),
+            )),
+        })
+        .collect();
 
     // Step 2: where? Only for pieces that may break their rule.
-    let flagged: BTreeMap<usize, Numbered> = candidates
+    let flagged: Vec<(usize, Numbered)> = candidates
         .iter()
         .enumerate()
         .filter(|(index, candidate)| {
-            report.scores[*index].is_some_and(|score| score >= rule_of(candidate).escalate)
+            let escalate = rule_of(rules, candidate).escalate;
+            matches!(&verdicts[*index], Ok(verdict) if verdict.score >= escalate)
         })
         .filter_map(|(index, candidate)| Some((index, Numbered::new(candidate)?)))
         .collect();
-    let mut lines_found: HashMap<usize, Vec<(usize, f64)>> = HashMap::new();
-    let mut blocks: Vec<(usize, usize)> = Vec::new();
-    let ask_where = |index: usize, within: Option<usize>| {
-        let numbered = &flagged[&index];
-        let question = rule_of(&candidates[index]).question.as_str();
-        Ask::new(
-            model,
-            numbered.state.clone(),
-            numbered.where_question(question, within),
-        )
+    let ask_where = |(index, numbered): &(usize, Numbered), within: Option<usize>| {
+        let question = numbered.where_question(question(&candidates[*index]), within);
+        Ask::new(model, numbered.state.clone(), question)
     };
-    let asks: Vec<Ask> = flagged
-        .keys()
-        .map(|index| ask_where(*index, None))
-        .collect();
-    let keys: Vec<String> = asks.iter().map(|ask| ask.key.clone()).collect();
-    let answered = asker.answer(asks, &mut report)?;
-    for ((index, numbered), key) in flagged.iter().zip(&keys) {
-        let Some(Answer::Choice(probabilities)) = answered.answers.get(key) else {
+    let mut locate = |index: usize, numbered: &Numbered, probabilities: &BTreeMap<String, f64>| {
+        if let Ok(verdict) = &mut verdicts[index] {
+            verdict.located = numbered
+                .pick_lines(probabilities)
+                .into_iter()
+                .map(|(line, p)| (numbered.range_of(line), p))
+                .collect();
+        }
+    };
+    let asks = flagged.iter().map(|piece| ask_where(piece, None)).collect();
+    let mut blocks = Vec::new();
+    for (piece, got) in flagged.iter().zip(asker.answer(asks)?) {
+        let Ok(Got {
+            answer: Answer::Choice(probabilities),
+            ..
+        }) = got
+        else {
             continue;
         };
+        let (index, numbered) = piece;
         if numbered.lines.len() <= MAX_OPTIONS {
-            lines_found.insert(*index, numbered.pick_lines(probabilities));
-        } else if let Some(block) = numbered.pick_block(probabilities) {
-            blocks.push((*index, block));
+            locate(*index, numbered, &probabilities);
+        } else if let Some(block) = numbered.pick_block(&probabilities) {
+            blocks.push((piece, block));
         }
     }
     // Long pieces: a block of lines first, then the line inside it.
-    if !blocks.is_empty() {
-        let asks: Vec<Ask> = blocks
-            .iter()
-            .map(|(index, block)| ask_where(*index, Some(*block)))
-            .collect();
-        let keys: Vec<String> = asks.iter().map(|ask| ask.key.clone()).collect();
-        let answered = asker.answer(asks, &mut report)?;
-        for ((index, _), key) in blocks.iter().zip(&keys) {
-            if let Some(Answer::Choice(probabilities)) = answered.answers.get(key) {
-                lines_found.insert(*index, flagged[index].pick_lines(probabilities));
-            }
+    let asks = blocks
+        .iter()
+        .map(|(piece, block)| ask_where(piece, Some(*block)))
+        .collect();
+    for ((piece, _), got) in blocks.iter().zip(asker.answer(asks)?) {
+        if let Ok(Got {
+            answer: Answer::Choice(probabilities),
+            ..
+        }) = got
+        {
+            locate(piece.0, &piece.1, &probabilities);
         }
     }
 
-    report.located = vec![None; candidates.len()];
-    for (index, candidate) in candidates.iter().enumerate() {
-        let rule = rule_of(candidate);
-        let Some(score) = report.scores[index] else {
-            continue;
-        };
-        let Some(outcome) = decide(rule, score) else {
-            continue;
-        };
-        let numbered = flagged.get(&index);
-        let lines = lines_found.get(&index).filter(|lines| !lines.is_empty());
-        let (range, also, located) = match (lines, numbered) {
-            (Some(lines), Some(numbered)) => {
-                report.located[index] = Some(lines.iter().map(|(line, _)| *line).collect());
-                let ranges: Vec<Range> = lines
-                    .iter()
-                    .map(|(line, _)| numbered.range_of(*line))
-                    .collect();
-                (ranges[0], ranges[1..].to_vec(), Some(lines[0].1))
-            }
-            _ => (candidate.range, Vec::new(), None),
-        };
-        report.findings.push(Finding {
-            rule: rule.id.clone(),
-            outcome,
-            message: rule.message.as_ref().unwrap_or(&rule.question).clone(),
-            file: candidate.file.clone(),
-            range,
-            also,
-            located,
-            score,
-            report: rule.report,
-            escalate: rule.escalate,
-            model: models[index].clone(),
-        });
-    }
-    report
-        .findings
-        .sort_by(|a, b| (&a.file, a.range, &a.rule).cmp(&(&b.file, b.range, &b.rule)));
+    let mut report = asker.report;
+    report.verdicts = verdicts;
     Ok(report)
 }
 
@@ -394,53 +400,70 @@ impl Ask {
     }
 }
 
-#[derive(Default)]
-struct Answered {
-    answers: HashMap<String, Answer>,
-    /// The model that gave each answer.
-    models: HashMap<String, String>,
-    cached: HashSet<String>,
-    failed: HashMap<String, String>,
-    over_budget: HashSet<String>,
-    too_large: HashSet<String>,
+/// An answer, from the cache or the model.
+#[derive(Clone)]
+struct Got {
+    answer: Answer,
+    model: String,
+    cached: bool,
 }
 
-/// Answers questions from the cache or the model, within the cost limit.
+/// Answers questions from the cache or the model, within the cost limit,
+/// and counts what the calls cost in `report`.
 struct Asker<'a> {
     cache: &'a Cache,
     provider: Option<&'a dyn Provider>,
     max_cost_usd: f64,
     /// What the calls so far were estimated to cost, before sending.
     estimated_usd: f64,
+    report: Report,
 }
 
 /// Every open question about one state. They share a single model call.
 type Request = (Value, BTreeMap<String, Question>);
 
 impl Asker<'_> {
-    fn answer(&mut self, asks: Vec<Ask>, report: &mut Report) -> Result<Answered> {
-        let mut answered = Answered::default();
+    /// One result for each ask, in order. The same question is asked once.
+    fn answer(&mut self, asks: Vec<Ask>) -> Result<Vec<Result<Got, NotJudged>>> {
+        let mut got: HashMap<String, Result<Got, NotJudged>> = HashMap::new();
         let mut open: BTreeMap<String, Request> = BTreeMap::new();
-        for ask in asks {
-            if answered.answers.contains_key(&ask.key) {
+        for ask in &asks {
+            if got.contains_key(&ask.key) {
                 continue;
             }
             if let Some(judgment) = self.cache.get(&ask.key)?
                 && let Some(answer) = judgment.answer()
             {
-                answered.cached.insert(ask.key.clone());
-                answered.models.insert(ask.key.clone(), judgment.model);
-                answered.answers.insert(ask.key, answer);
+                let model = judgment.model;
+                let answer = Got {
+                    answer,
+                    model,
+                    cached: true,
+                };
+                got.insert(ask.key.clone(), Ok(answer));
                 continue;
             }
+            got.insert(ask.key.clone(), Err(NotJudged::NotCached));
             open.entry(ask.state.to_string())
-                .or_insert_with(|| (ask.state, BTreeMap::new()))
+                .or_insert_with(|| (ask.state.clone(), BTreeMap::new()))
                 .1
-                .insert(ask.key, ask.question);
+                .insert(ask.key.clone(), ask.question.clone());
         }
-        let Some(provider) = self.provider else {
-            return Ok(answered);
-        };
+        if let Some(provider) = self.provider {
+            for (key, result) in self.ask(provider, open)? {
+                got.insert(key, result);
+            }
+        }
+        Ok(asks.iter().map(|ask| got[&ask.key].clone()).collect())
+    }
+
+    /// Ask the model the open questions, and cache its answers.
+    fn ask(
+        &mut self,
+        provider: &dyn Provider,
+        open: BTreeMap<String, Request>,
+    ) -> Result<Vec<(String, Result<Got, NotJudged>)>> {
+        let mut results = Vec::new();
 
         // Fit each state's questions into requests the model accepts.
         let limits = provider.limits();
@@ -452,7 +475,7 @@ impl Asker<'_> {
             for (key, question) in questions {
                 let tokens = estimate_tokens(&question.cache_text());
                 if state_tokens + tokens > limits.per_question.min(limits.per_request) {
-                    answered.too_large.insert(key);
+                    results.push((key, Err(NotJudged::TooLarge)));
                     continue;
                 }
                 if batch_tokens + tokens > limits.per_request && !batch.is_empty() {
@@ -482,38 +505,54 @@ impl Asker<'_> {
                 self.estimated_usd += cost;
                 kept.push((state, questions));
             } else {
-                answered.over_budget.extend(questions.into_keys());
+                results.extend(
+                    questions
+                        .into_keys()
+                        .map(|key| (key, Err(NotJudged::OverBudget))),
+                );
             }
         }
 
-        for ((_, questions), result) in kept.iter().zip(ask_all(provider, &kept)) {
-            match result {
-                Ok(answers) => {
-                    report.input_tokens += answers.input_tokens;
-                    report.cost_usd += answers.input_tokens as f64 * usd_per_token;
-                    for (key, question) in questions {
-                        let Some(answer) = answers.answers.get(key) else {
-                            let why = "the model left a question unanswered".to_string();
-                            answered.failed.insert(key.clone(), why);
-                            continue;
-                        };
-                        let judgment =
-                            Judgment::new(&answers.model, &question.cache_text(), answer);
-                        self.cache.put(key, &judgment)?;
-                        answered.models.insert(key.clone(), answers.model.clone());
-                        answered.answers.insert(key.clone(), answer.clone());
-                    }
-                }
+        for ((_, questions), answers) in kept.iter().zip(ask_all(provider, &kept)) {
+            let answers = match answers {
+                Ok(answers) => answers,
                 Err(error) => {
                     let why = format!("{error:#}");
-                    report.error(&why);
-                    for key in questions.keys() {
-                        answered.failed.insert(key.clone(), why.clone());
-                    }
+                    self.error(&why);
+                    results.extend(
+                        questions
+                            .keys()
+                            .map(|key| (key.clone(), Err(NotJudged::Failed(why.clone())))),
+                    );
+                    continue;
                 }
+            };
+            self.report.input_tokens += answers.input_tokens;
+            self.report.cost_usd += answers.input_tokens as f64 * usd_per_token;
+            for (key, question) in questions {
+                let Some(answer) = answers.answers.get(key) else {
+                    let why = "the model left a question unanswered";
+                    self.error(why);
+                    results.push((key.clone(), Err(NotJudged::Failed(why.into()))));
+                    continue;
+                };
+                let judgment = Judgment::new(&answers.model, &question.cache_text(), answer);
+                self.cache.put(key, &judgment)?;
+                let answer = Got {
+                    answer: answer.clone(),
+                    model: answers.model.clone(),
+                    cached: false,
+                };
+                results.push((key.clone(), Ok(answer)));
             }
         }
-        Ok(answered)
+        Ok(results)
+    }
+
+    fn error(&mut self, error: &str) {
+        if !self.report.errors.iter().any(|known| known == error) {
+            self.report.errors.push(error.to_string());
+        }
     }
 }
 
@@ -646,10 +685,19 @@ mod tests {
         cache: &Cache,
         fake: Option<&Fake>,
         max_cost_usd: f64,
-    ) -> Report {
+    ) -> (Report, Vec<Finding>) {
         let rules = [rule("a"), rule("b")];
         let provider = fake.map(|fake| fake as &dyn Provider);
-        judge(&rules, candidates, "fake-1", cache, provider, max_cost_usd).unwrap()
+        let report = judge(&rules, candidates, "fake-1", cache, provider, max_cost_usd).unwrap();
+        let findings = report.findings(&rules, candidates);
+        (report, findings)
+    }
+
+    /// How many verdicts there are, and how many of them came from the cache.
+    fn judged(report: &Report) -> (usize, usize) {
+        let judged = report.verdicts.iter().flatten();
+        let cached = judged.clone().filter(|verdict| verdict.cached).count();
+        (judged.count(), cached)
     }
 
     #[test]
@@ -672,25 +720,19 @@ mod tests {
             candidate("a", "y"),
         ];
 
-        let first = run(&candidates, &cache, Some(&fake), 1.0);
+        let (first, findings) = run(&candidates, &cache, Some(&fake), 1.0);
         assert_eq!(fake.calls.load(Ordering::Relaxed), 2);
-        assert_eq!(
-            (first.judged, first.cached, first.findings.len()),
-            (3, 0, 3)
-        );
+        assert_eq!((judged(&first), findings.len()), ((3, 0), 3));
         assert!((first.cost_usd - 0.002).abs() < 1e-9);
         assert_eq!(first.input_tokens, 2000);
 
-        let replay = run(&candidates, &cache, None, 1.0);
-        assert_eq!(
-            (replay.judged, replay.cached, replay.findings.len()),
-            (3, 3, 3)
-        );
+        let (replay, findings) = run(&candidates, &cache, None, 1.0);
+        assert_eq!((judged(&replay), findings.len()), ((3, 3), 3));
         assert_eq!(replay.cost_usd, 0.0);
     }
 
     #[test]
-    fn unjudged_candidates_are_counted_not_passed() {
+    fn unjudged_candidates_say_why_and_do_not_pass() {
         let dir = tempfile::tempdir().unwrap();
         let cache = Cache::new(dir.path().into());
         let candidates = [
@@ -699,21 +741,35 @@ mod tests {
             candidate("a", "y"),
         ];
 
-        let replay = run(&candidates, &cache, None, 1.0);
-        assert_eq!((replay.judged, replay.not_cached), (0, 3));
+        let (replay, _) = run(&candidates, &cache, None, 1.0);
+        assert!(
+            replay
+                .verdicts
+                .iter()
+                .all(|verdict| *verdict == Err(NotJudged::NotCached))
+        );
 
         // Room for the first two requests: about 31 and 26 bytes, at half a
         // token each and $1 per million tokens.
-        let report = run(&candidates, &cache, Some(&Fake::new(0.1)), 30e-6);
+        let (report, _) = run(&candidates, &cache, Some(&Fake::new(0.1)), 30e-6);
+        let scores: Vec<Result<f64, NotJudged>> = report
+            .verdicts
+            .iter()
+            .map(|verdict| verdict.clone().map(|verdict| verdict.score))
+            .collect();
         assert_eq!(
-            (report.judged, report.failed, report.over_budget),
-            (1, 1, 1)
+            scores,
+            [
+                Err(NotJudged::Failed("model unavailable".into())),
+                Ok(0.1),
+                Err(NotJudged::OverBudget)
+            ]
         );
         assert_eq!(report.errors, ["model unavailable"]);
-        assert_eq!(report.scores, [None, Some(0.1), None]);
+        assert_eq!(report.failed(), 1);
 
-        let report = run(&candidates[2..], &cache, Some(&Fake::new(0.1)), 0.0);
-        assert_eq!(report.over_budget, 1);
+        let (report, _) = run(&candidates[2..], &cache, Some(&Fake::new(0.1)), 0.0);
+        assert_eq!(report.verdicts, [Err(NotJudged::OverBudget)]);
     }
 
     /// A piece of `lines` lines starting at line 10, saying PROBLEM on `problem`.
@@ -736,17 +792,15 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let cache = Cache::new(dir.path().into());
         let fake = Fake::new(0.91);
-        let report = run(&[long_candidate(30, 21)], &cache, Some(&fake), 1.0);
+        let (_, findings) = run(&[long_candidate(30, 21)], &cache, Some(&fake), 1.0);
         // One call to judge, one to locate.
         assert_eq!(fake.calls.load(Ordering::Relaxed), 2);
-        let finding = &report.findings[0];
-        assert_eq!(finding.range.start, Position { line: 21, col: 5 });
-        assert_eq!(finding.located, Some(0.9));
-        assert_eq!(report.located, [Some(vec![21])]);
+        assert_eq!(findings[0].range.start, Position { line: 21, col: 5 });
+        assert_eq!(findings[0].located, Some(0.9));
 
         // Both answers are cached.
-        let replay = run(&[long_candidate(30, 21)], &cache, None, 1.0);
-        assert_eq!(replay.findings[0].range.start.line, 21);
+        let (_, replay) = run(&[long_candidate(30, 21)], &cache, None, 1.0);
+        assert_eq!(replay[0].range.start.line, 21);
     }
 
     #[test]
@@ -758,8 +812,8 @@ mod tests {
         let mut piece = long_candidate(30, 21);
         piece.lines = (15, 18);
         piece.state["match"] = "step15();".into();
-        let report = run(&[piece], &cache, Some(&fake), 1.0);
-        let line = report.findings[0].range.start.line;
+        let (_, findings) = run(&[piece], &cache, Some(&fake), 1.0);
+        let line = findings[0].range.start.line;
         assert!((15..=18).contains(&line), "line {line}");
     }
 
@@ -768,9 +822,9 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let cache = Cache::new(dir.path().into());
         let fake = Fake::new(0.91);
-        let report = run(&[long_candidate(600, 412)], &cache, Some(&fake), 1.0);
+        let (_, findings) = run(&[long_candidate(600, 412)], &cache, Some(&fake), 1.0);
         assert_eq!(fake.calls.load(Ordering::Relaxed), 3);
-        assert_eq!(report.findings[0].range.start.line, 412);
+        assert_eq!(findings[0].range.start.line, 412);
     }
 
     #[test]
@@ -778,9 +832,9 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let cache = Cache::new(dir.path().into());
         let fake = Fake::new(0.1);
-        let report = run(&[long_candidate(30, 21)], &cache, Some(&fake), 1.0);
+        let (_, findings) = run(&[long_candidate(30, 21)], &cache, Some(&fake), 1.0);
         assert_eq!(fake.calls.load(Ordering::Relaxed), 1);
-        assert!(report.findings.is_empty());
+        assert!(findings.is_empty());
     }
 
     #[test]
@@ -793,9 +847,9 @@ mod tests {
             per_question: 100,
         };
         let candidates = [candidate("a", "small"), long_candidate(30, 21)];
-        let report = run(&candidates, &cache, Some(&fake), 1.0);
-        assert_eq!((report.judged, report.too_large, report.failed), (1, 1, 0));
-        assert_eq!(report.too_large_files, [".ts"]);
+        let (report, _) = run(&candidates, &cache, Some(&fake), 1.0);
+        assert!(report.verdicts[0].is_ok());
+        assert_eq!(report.verdicts[1], Err(NotJudged::TooLarge));
         assert_eq!(fake.calls.load(Ordering::Relaxed), 1);
     }
 }

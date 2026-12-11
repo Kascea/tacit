@@ -6,12 +6,14 @@ use std::process::ExitCode;
 use anyhow::{Result, ensure};
 use ast_grep_core::Language;
 use ast_grep_language::SupportLang;
-use tacit_core::cache::Cache;
-use tacit_core::candidate::Candidate;
-use tacit_core::config::Config;
-use tacit_core::finder::{find_candidates, lines_of};
-use tacit_core::rule::{Example, Expect, Rule};
-use tacit_core::run::judge;
+use tacit::cache::Cache;
+use tacit::candidate::Candidate;
+use tacit::config::Config;
+use tacit::finder::{find_candidates, lines_of};
+use tacit::provider::Provider;
+use tacit::rule::{Example, Expect, Rule};
+use tacit::run::{NotJudged, Verdict, judge};
+use tacit::typesafe::TypeSafe;
 
 /// Exit codes: 0 = every label holds, 1 = the model disagrees with a label,
 /// 2 = some label could not be checked.
@@ -53,18 +55,14 @@ pub fn run(
     let provider = if replay {
         None
     } else {
-        Some(tacit_providers::from_env(
-            config.provider,
-            &config.model,
-            config.long_context,
-        )?)
+        Some(TypeSafe::from_env(&config.model, config.long_context)?)
     };
     let report = judge(
         &rules,
         &candidates,
         &config.model,
         &Cache::new(root.join(&config.cache)),
-        provider.as_deref(),
+        provider.as_ref().map(|provider| provider as &dyn Provider),
         config.max_cost_usd,
     )?;
     for error in &report.errors {
@@ -74,29 +72,27 @@ pub fn run(
     let (mut wrong, mut unchecked) = (0, 0);
     for (rule, example, range, span) in &labels {
         let verdict = match span {
-            Some(Err(why)) => Verdict::Unchecked(why.clone()),
+            Some(Err(why)) => Label::Unchecked(why.clone()),
             _ => check(
                 rule,
                 example,
                 &candidates[range.clone()],
-                &report.scores[range.clone()],
-                &report.located[range.clone()],
+                &report.verdicts[range.clone()],
                 span.as_ref().and_then(|span| span.as_ref().ok()).copied(),
             ),
         };
         let mark = match verdict {
-            Verdict::Holds(_) => "ok   ",
-            Verdict::Wrong(_) => {
+            Label::Holds(_) => "ok   ",
+            Label::Wrong(_) => {
                 wrong += 1;
                 "WRONG"
             }
-            Verdict::Unchecked(_) => {
+            Label::Unchecked(_) => {
                 unchecked += 1;
                 "?    "
             }
         };
-        let (Verdict::Holds(detail) | Verdict::Wrong(detail) | Verdict::Unchecked(detail)) =
-            verdict;
+        let (Label::Holds(detail) | Label::Wrong(detail) | Label::Unchecked(detail)) = verdict;
         println!("{mark} {}: {}: {detail}", rule.id, describe(example));
     }
     println!(
@@ -113,7 +109,7 @@ pub fn run(
     })
 }
 
-enum Verdict {
+enum Label {
     Holds(String),
     Wrong(String),
     Unchecked(String),
@@ -126,21 +122,30 @@ fn check(
     rule: &Rule,
     example: &Example,
     candidates: &[Candidate],
-    scores: &[Option<f64>],
-    located: &[Option<Vec<usize>>],
+    verdicts: &[Result<Verdict, NotJudged>],
     span: Option<(usize, usize)>,
-) -> Verdict {
+) -> Label {
     if candidates.is_empty() {
-        return Verdict::Unchecked("the rule found nothing to ask about here".into());
+        return Label::Unchecked("the rule found nothing to ask about here".into());
     }
-    let Some(scores) = scores.iter().copied().collect::<Option<Vec<f64>>>() else {
-        return Verdict::Unchecked("no answer from the model".into());
+    let Ok(verdicts) = verdicts
+        .iter()
+        .cloned()
+        .collect::<Result<Vec<Verdict>, _>>()
+    else {
+        return Label::Unchecked("no answer from the model".into());
+    };
+    let scores: Vec<f64> = verdicts.iter().map(|verdict| verdict.score).collect();
+    // The lines the model pointed at, when it was asked.
+    let located = |index: usize| -> Vec<usize> {
+        let located = &verdicts[index].located;
+        located.iter().map(|(range, _)| range.start.line).collect()
     };
     // Where each candidate points: the line the model chose, or all of it.
     let lines = |index: usize| -> Vec<usize> {
-        match &located[index] {
-            Some(lines) => lines.clone(),
-            None => (candidates[index].lines.0..=candidates[index].lines.1).collect(),
+        match located(index) {
+            lines if !lines.is_empty() => lines,
+            _ => (candidates[index].lines.0..=candidates[index].lines.1).collect(),
         }
     };
     let inside = |index: usize| match span {
@@ -165,7 +170,7 @@ fn check(
     // Say where the model pointed, which matters most when it was elsewhere.
     let pointed: Vec<usize> = (0..scores.len())
         .filter(|index| scores[*index] >= rule.report)
-        .filter_map(|index| located[index].as_ref()?.first().copied())
+        .filter_map(|index| located(index).first().copied())
         .collect();
     if let Some(line) = pointed.first() {
         let place = match (&example.within, reported) {
@@ -175,9 +180,9 @@ fn check(
         detail.push_str(&place);
     }
     if reported == (example.expect == Expect::Report) {
-        Verdict::Holds(detail)
+        Label::Holds(detail)
     } else {
-        Verdict::Wrong(detail)
+        Label::Wrong(detail)
     }
 }
 

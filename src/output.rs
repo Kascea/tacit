@@ -7,10 +7,9 @@ use anyhow::Result;
 use miette::{
     Diagnostic, GraphicalReportHandler, GraphicalTheme, LabeledSpan, NamedSource, SourceCode,
 };
-use tacit_core::candidate::{Position, Range};
-use tacit_core::finder::Skipped;
-use tacit_core::problem::{Problem, Problems};
-use tacit_core::run::{Finding, Outcome, Report};
+use tacit::candidate::{Candidate, Position, Range};
+use tacit::finder::Skipped;
+use tacit::run::{Finding, NotJudged, Outcome, Report};
 
 pub struct Summary<'a> {
     pub files: usize,
@@ -24,15 +23,22 @@ pub struct Summary<'a> {
 }
 
 /// The same output everywhere: in a terminal, in CI and in a file.
-pub fn render(report: &Report, summary: &Summary, root: &Path, quiet: bool) -> Result<String> {
+pub fn render(
+    findings: &[Finding],
+    report: &Report,
+    candidates: &[Candidate],
+    summary: &Summary,
+    root: &Path,
+    quiet: bool,
+) -> Result<String> {
     let mut out = String::new();
-    for finding in &report.findings {
+    for finding in findings {
         if !quiet || finding.outcome == Outcome::Error {
             write_frame(&mut out, finding, root)?;
             out.push('\n');
         }
     }
-    Ok(out + &summary_lines(report, summary))
+    Ok(out + &summary_lines(findings, report, candidates, summary))
 }
 
 /// CI logs show colors but are not terminals, so miette would draw plain text.
@@ -128,56 +134,6 @@ fn write_frame(out: &mut String, finding: &Finding, root: &Path) -> Result<()> {
     Ok(())
 }
 
-/// Mistakes in tacit.yaml files, each drawn at its line. They go to stderr.
-pub fn render_problems(problems: &Problems) -> String {
-    let handler = GraphicalReportHandler::new_themed(themed(std::io::stderr().is_terminal()))
-        .with_links(false)
-        .with_width(100);
-    let mut out = String::new();
-    for problem in &problems.0 {
-        let frame = ProblemFrame {
-            problem,
-            source: NamedSource::new(&problem.file, problem.source.to_string()),
-        };
-        if handler.render_report(&mut out, &frame).is_err() {
-            let _ = writeln!(out, "{}", Problems(vec![problem.clone()]));
-        }
-    }
-    out
-}
-
-#[derive(Debug)]
-struct ProblemFrame<'a> {
-    problem: &'a Problem,
-    source: NamedSource<String>,
-}
-
-impl fmt::Display for ProblemFrame<'_> {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(&self.problem.title())
-    }
-}
-
-impl std::error::Error for ProblemFrame<'_> {}
-
-impl Diagnostic for ProblemFrame<'_> {
-    fn help<'a>(&'a self) -> Option<Box<dyn fmt::Display + 'a>> {
-        let help = self.problem.help.as_ref()?;
-        Some(Box::new(help))
-    }
-
-    fn source_code(&self) -> Option<&dyn SourceCode> {
-        Some(&self.source)
-    }
-
-    fn labels(&self) -> Option<Box<dyn Iterator<Item = LabeledSpan> + '_>> {
-        let Problem { start, len, .. } = *self.problem;
-        Some(Box::new(std::iter::once(LabeledSpan::new(
-            None, start, len,
-        ))))
-    }
-}
-
 fn byte_span(text: &str, range: Range) -> Option<(usize, usize)> {
     let offset = |position: Position| {
         let line_start = match position.line {
@@ -195,33 +151,62 @@ fn byte_span(text: &str, range: Range) -> Option<(usize, usize)> {
     Some((start, offset(range.end)?.checked_sub(start)?))
 }
 
-fn summary_lines(report: &Report, summary: &Summary) -> String {
+fn summary_lines(
+    findings: &[Finding],
+    report: &Report,
+    candidates: &[Candidate],
+    summary: &Summary,
+) -> String {
     let plural = |count: usize, noun: &str| match count {
         1 => format!("1 {noun}"),
         _ => format!("{count} {noun}s"),
     };
+    let count = |outcome| findings.iter().filter(|f| f.outcome == outcome).count();
     let mut out = format!(
         "Found {}, {} and {} to review.\n",
-        plural(report.count(Outcome::Warning), "warning"),
-        plural(report.count(Outcome::Error), "error"),
-        report.count(Outcome::Review),
+        plural(count(Outcome::Warning), "warning"),
+        plural(count(Outcome::Error), "error"),
+        count(Outcome::Review),
     );
     // Code nobody judged must not look like code that passed.
+    let not_judged = |kind: fn(&NotJudged) -> bool| {
+        report
+            .verdicts
+            .iter()
+            .filter(|verdict| verdict.as_ref().is_err_and(kind))
+            .count()
+    };
     for (count, why) in [
-        (report.failed, "the model call failed"),
-        (report.over_budget, "over maxCostUsd"),
         (
-            report.too_large,
+            not_judged(|why| matches!(why, NotJudged::Failed(_))),
+            "the model call failed",
+        ),
+        (
+            not_judged(|why| *why == NotJudged::OverBudget),
+            "over maxCostUsd",
+        ),
+        (
+            not_judged(|why| *why == NotJudged::TooLarge),
             "too large for one request; `longContext: true` raises the limit",
         ),
-        (report.not_cached, "not in the cache"),
+        (
+            not_judged(|why| *why == NotJudged::NotCached),
+            "not in the cache",
+        ),
     ] {
         if count > 0 {
             let _ = writeln!(out, "Not judged: {} ({why}).", plural(count, "candidate"));
         }
     }
-    if !report.too_large_files.is_empty() {
-        let _ = writeln!(out, "Too large: {}.", report.too_large_files.join(", "));
+    let mut too_large: Vec<&str> = candidates
+        .iter()
+        .zip(&report.verdicts)
+        .filter(|(_, verdict)| **verdict == Err(NotJudged::TooLarge))
+        .map(|(candidate, _)| candidate.file.as_str())
+        .collect();
+    too_large.dedup();
+    if !too_large.is_empty() {
+        let _ = writeln!(out, "Too large: {}.", too_large.join(", "));
     }
     out.push_str(&not_asked(summary));
     let _ = writeln!(
@@ -230,8 +215,13 @@ fn summary_lines(report: &Report, summary: &Summary) -> String {
         summary.elapsed.as_secs_f64(),
         plural(summary.files, "file"),
         plural(summary.rules, "rule"),
-        plural(report.judged, "candidate"),
-        report.cached,
+        plural(report.verdicts.iter().flatten().count(), "candidate"),
+        report
+            .verdicts
+            .iter()
+            .flatten()
+            .filter(|verdict| verdict.cached)
+            .count(),
         summary.model,
         cost(report),
     );

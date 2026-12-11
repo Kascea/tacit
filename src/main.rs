@@ -6,14 +6,15 @@ use std::process::ExitCode;
 use std::time::Instant;
 
 use anyhow::{Result, bail};
-use clap::{Parser, Subcommand, ValueEnum};
-use tacit_core::cache::Cache;
-use tacit_core::changed::ChangedLines;
-use tacit_core::config::{Config, ProviderKind};
-use tacit_core::finder::find_candidates;
-use tacit_core::problem::Problems;
-use tacit_core::project::{FILE_NAME, Project};
-use tacit_core::run::{Outcome, judge};
+use clap::{Parser, Subcommand};
+use tacit::cache::Cache;
+use tacit::changed::ChangedLines;
+use tacit::config::Config;
+use tacit::finder::find_candidates;
+use tacit::project::{FILE_NAME, Project};
+use tacit::provider::Provider;
+use tacit::run::{Outcome, judge};
+use tacit::typesafe::TypeSafe;
 
 use output::Summary;
 
@@ -64,10 +65,6 @@ struct Args {
     #[arg(long, value_name = "USD", global = true)]
     max_cost_usd: Option<f64>,
 
-    /// Use another provider than the config
-    #[arg(long, value_enum, global = true)]
-    provider: Option<ProviderArg>,
-
     /// Use another model than the config
     #[arg(long, global = true)]
     model: Option<String>,
@@ -82,28 +79,13 @@ enum Command {
     },
 }
 
-#[derive(Clone, Copy, ValueEnum)]
-enum ProviderArg {
-    Typesafe,
-    Foundry,
-    Laya,
-}
-
 /// Exit codes: 0 = fine, 1 = findings that should fail the run, 2 = Tacit
 /// itself could not do its job.
 fn main() -> ExitCode {
     match run(&Args::parse()) {
         Ok(code) => code,
         Err(error) => {
-            match error.downcast_ref::<Problems>() {
-                Some(problems) => {
-                    eprint!("{}", output::render_problems(problems));
-                    let count = problems.0.len();
-                    let noun = if count == 1 { "problem" } else { "problems" };
-                    eprintln!("tacit: {count} {noun} in tacit.yaml; nothing was checked");
-                }
-                None => eprintln!("tacit: {error:#}"),
-            }
+            eprintln!("tacit: {error:#}");
             ExitCode::from(2)
         }
     }
@@ -150,20 +132,17 @@ fn run(args: &Args) -> Result<ExitCode> {
     let provider = if args.replay || candidates.is_empty() {
         None
     } else {
-        Some(tacit_providers::from_env(
-            config.provider,
-            &config.model,
-            config.long_context,
-        )?)
+        Some(TypeSafe::from_env(&config.model, config.long_context)?)
     };
     let report = judge(
         &rules,
         &candidates,
         &config.model,
         &Cache::new(root.join(&config.cache)),
-        provider.as_deref(),
+        provider.as_ref().map(|provider| provider as &dyn Provider),
         config.max_cost_usd,
     )?;
+    let findings = report.findings(&rules, &candidates);
 
     for error in &report.errors {
         eprintln!("tacit: {error}");
@@ -177,15 +156,17 @@ fn run(args: &Args) -> Result<ExitCode> {
             skipped: &found.skipped,
             coverage: args.coverage,
         };
-        print!("{}", output::render(&report, &summary, &root, args.quiet)?);
+        let out = output::render(&findings, &report, &candidates, &summary, &root, args.quiet)?;
+        print!("{out}");
     }
 
-    let warnings = report.count(Outcome::Warning);
+    let count = |outcome| findings.iter().filter(|f| f.outcome == outcome).count();
+    let warnings = count(Outcome::Warning);
     let too_many_warnings =
         (args.deny_warnings && warnings > 0) || args.max_warnings.is_some_and(|max| warnings > max);
-    Ok(if report.failed > 0 {
+    Ok(if report.failed() > 0 {
         ExitCode::from(2)
-    } else if report.count(Outcome::Error) > 0 || too_many_warnings {
+    } else if count(Outcome::Error) > 0 || too_many_warnings {
         ExitCode::from(1)
     } else {
         ExitCode::SUCCESS
@@ -194,13 +175,6 @@ fn run(args: &Args) -> Result<ExitCode> {
 
 /// Settings given on the command line win over tacit.yaml.
 fn apply_options(config: &mut Config, args: &Args) -> Result<()> {
-    if let Some(provider) = args.provider {
-        config.provider = match provider {
-            ProviderArg::Typesafe => ProviderKind::Typesafe,
-            ProviderArg::Foundry => ProviderKind::Foundry,
-            ProviderArg::Laya => ProviderKind::Laya,
-        };
-    }
     if let Some(model) = &args.model {
         config.model = model.clone();
     }

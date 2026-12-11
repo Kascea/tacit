@@ -16,7 +16,6 @@ use std::sync::{Arc, Mutex};
 use serde_json::{Value, json};
 
 const TACIT_YAML: &str = "\
-provider: typesafe
 model: jev-1.13.0
 rules:
   - id: flagged-text

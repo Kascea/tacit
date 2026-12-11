@@ -6,12 +6,8 @@
   "type": "object",
   "additionalProperties": false,
   "properties": {
-    "provider": {
-      "description": "The decision-model provider. Top-level tacit.yaml only.",
-      "enum": ["typesafe", "foundry", "laya"]
-    },
     "model": {
-      "description": "A pinned model version, such as jev-1.13.0; never an alias like \"latest\". Top-level tacit.yaml only.",
+      "description": "A pinned TypeSafe model version, such as jev-1.13.0; never an alias like \"latest\". It marks the top-level tacit.yaml; a subfolder whose tacit.yaml has one is a separate project.",
       "type": "string",
       "minLength": 1
     },
@@ -36,10 +32,6 @@
           "type": "array",
           "minItems": 1,
           "items": { "type": "string" }
-        },
-        "redactStringLiterals": {
-          "description": "Not implemented yet; must be false.",
-          "const": false
         }
       }
     },
