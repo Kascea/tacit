@@ -8,6 +8,7 @@ use miette::{
     Diagnostic, GraphicalReportHandler, GraphicalTheme, LabeledSpan, NamedSource, SourceCode,
 };
 use tacit_core::candidate::{Position, Range};
+use tacit_core::problem::{Problem, Problems};
 use tacit_core::run::{Finding, Outcome, Report};
 
 pub struct Summary<'a> {
@@ -31,8 +32,12 @@ pub fn render(report: &Report, summary: &Summary, root: &Path, quiet: bool) -> R
 
 /// CI logs show colors but are not terminals, so miette would draw plain text.
 fn theme() -> GraphicalTheme {
+    themed(std::io::stdout().is_terminal())
+}
+
+fn themed(terminal: bool) -> GraphicalTheme {
     let set = |name| std::env::var_os(name).is_some_and(|value| !value.is_empty());
-    let color = !set("NO_COLOR") && (std::io::stdout().is_terminal() || set("CI"));
+    let color = !set("NO_COLOR") && (terminal || set("CI"));
     let mut theme = if color {
         GraphicalTheme::unicode()
     } else {
@@ -107,6 +112,56 @@ fn write_frame(out: &mut String, finding: &Finding, root: &Path) -> Result<()> {
         .with_width(100)
         .render_report(out, &Frame { finding, source })?;
     Ok(())
+}
+
+/// Mistakes in tacit.yaml files, each drawn at its line. They go to stderr.
+pub fn render_problems(problems: &Problems) -> String {
+    let handler = GraphicalReportHandler::new_themed(themed(std::io::stderr().is_terminal()))
+        .with_links(false)
+        .with_width(100);
+    let mut out = String::new();
+    for problem in &problems.0 {
+        let frame = ProblemFrame {
+            problem,
+            source: NamedSource::new(&problem.file, problem.source.to_string()),
+        };
+        if handler.render_report(&mut out, &frame).is_err() {
+            let _ = writeln!(out, "{}", Problems(vec![problem.clone()]));
+        }
+    }
+    out
+}
+
+#[derive(Debug)]
+struct ProblemFrame<'a> {
+    problem: &'a Problem,
+    source: NamedSource<String>,
+}
+
+impl fmt::Display for ProblemFrame<'_> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(&self.problem.title())
+    }
+}
+
+impl std::error::Error for ProblemFrame<'_> {}
+
+impl Diagnostic for ProblemFrame<'_> {
+    fn help<'a>(&'a self) -> Option<Box<dyn fmt::Display + 'a>> {
+        let help = self.problem.help.as_ref()?;
+        Some(Box::new(help))
+    }
+
+    fn source_code(&self) -> Option<&dyn SourceCode> {
+        Some(&self.source)
+    }
+
+    fn labels(&self) -> Option<Box<dyn Iterator<Item = LabeledSpan> + '_>> {
+        let Problem { start, len, .. } = *self.problem;
+        Some(Box::new(std::iter::once(LabeledSpan::new(
+            None, start, len,
+        ))))
+    }
 }
 
 fn byte_span(text: &str, range: Range) -> Option<(usize, usize)> {

@@ -56,7 +56,8 @@ Use the [GitHub Action](#github-actions) on GitHub, and the install script in
 
 ## Run
 
-Run it in the directory that holds your `tacit.json`:
+Run it anywhere in your project. Tacit uses the nearest `tacit.yaml` with settings, in the current
+folder or a folder above it:
 
 ```sh
 export TYPESAFE_API_KEY=...
@@ -68,7 +69,7 @@ tacit eval                                # check the rules against their labele
 ```
 
 A run sends the matched code to the configured provider. List files that must never be sent under
-`privacy.exclude` in `tacit.json`.
+`privacy.exclude` in `tacit.yaml`.
 
 The output is the same everywhere. Colors are on in terminals and in CI; set `NO_COLOR=1` to turn
 them off.
@@ -109,7 +110,7 @@ jobs:
 
 The action runs on Linux and macOS runners, and installs the Tacit version it is tagged with: to
 update Tacit, change `@v0.1.1`. `args` takes anything the command line does. Set
-`working-directory` if `tacit.json` is not at the root of the repository.
+`working-directory` if `tacit.yaml` is not at the root of the repository.
 
 GitHub does not give secrets to pull requests from forks, so the job fails with exit code 2 there.
 
@@ -137,10 +138,36 @@ The agent needs Linux or macOS. To update Tacit, change `v0.1.1`.
 
 ## Rules
 
-Rules live in `tacit/rules`, one YAML file each. Only `id` and `question` are required. Phrase the
-question so that "yes" means there is a problem.
+One file, `tacit.yaml`, holds the settings and the rules:
 
-| Field | Default | Meaning |
+```yaml
+# yaml-language-server: $schema=https://raw.githubusercontent.com/Kascea/tacit/main/tacit.schema.json
+provider: typesafe
+model: jev-1.13.0                         # always a pinned version
+budget: { maxCandidates: 200, maxCostUsd: 0.50 }
+privacy:
+  exclude: ['**/secrets/**']              # never sent to a model
+
+rules:
+  - id: swallowed-errors
+    question: Does `code` catch an error and then ignore it?
+
+  - id: timeouts-on-outgoing-calls
+    question: Can the call in `match` wait forever?
+    message: This call may wait forever
+    languages: [csharp]
+    files: ['**/Infrastructure/**']
+    match: { kind: await_expression, regex: '\.(Read|Send)\w*Async\(' }
+    examples:
+      - { file: src/WarehouseClient.cs, in: ReserveAsync, expect: report }
+      - { file: src/WarehouseClient.cs, in: ReleaseAsync, expect: pass }
+```
+
+`provider` and `model` are required, and so are each rule's `id` and `question`. Phrase the
+question so that "yes" means there is a problem. The first line lets editors with YAML support,
+such as VS Code with the Red Hat YAML extension, complete fields and flag mistakes as you type.
+
+| Rule field | Default | Meaning |
 |---|---|---|
 | `check` | `function` | What to ask about: `function`, `commented-function`, `file`, or `match` |
 | `files` | all | Only files matching these globs |
@@ -152,10 +179,46 @@ question so that "yes" means there is a problem.
 | `severity` | `warning` | Or `error`, which fails the run |
 | `examples` | none | Labeled code: `file`, optionally `in` (a function or type), and `expect: report` or `pass` |
 
+Paths in `files`, `examples` and `privacy.exclude` are relative to the folder of the `tacit.yaml`
+they are in.
+
 The question can refer to what the model is sent: `code`, `comment` (above a function, or its
 docstring) and `match` (the matched spot, when `code` is larger).
 
 [samples/orders-api](samples/orders-api) is an ASP.NET Core app with 28 rules to try.
+
+### Rules for one folder
+
+A `tacit.yaml` in a subfolder holds rules that only apply inside that folder. It has only `rules:`,
+because the settings belong to the top-level one:
+
+```yaml
+# services/payments/tacit.yaml
+rules:
+  - id: amounts-use-decimal
+    question: Does `code` store an amount of money in a floating-point number?
+    files: ['**/*.cs']                    # relative to services/payments
+```
+
+Tacit loads every `tacit.yaml` in the project, so running it from any folder applies the same
+rules. Rule ids must be unique across all of them. A subfolder whose `tacit.yaml` has its own
+`provider` is a separate project, and is not checked from the folders above it.
+
+### Mistakes in tacit.yaml
+
+Tacit checks every `tacit.yaml` before it sends anything. It shows every mistake at once, each at
+its line, with what was expected, then exits with code 2:
+
+```
+  × rule `b`: unknown field `severty`
+   ╭─[tacit.yaml:7:5]
+ 6 │     question: Q?
+ 7 │     severty: error
+   ·     ───────
+   ╰────
+  help: did you mean `severity`? a rule can have: id, question, check, files, languages, match,
+        message, report, escalate, severity, examples
+```
 
 ## Checking the rules
 

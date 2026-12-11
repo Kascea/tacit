@@ -6,7 +6,7 @@ inputs:
     description: Arguments for tacit, separated by spaces, such as "--changed origin/main --deny-warnings"
     default: ''
   working-directory:
-    description: The directory that holds tacit.json
+    description: The directory to run in; Tacit uses the nearest tacit.yaml in it or above it
     default: .
 
 runs:

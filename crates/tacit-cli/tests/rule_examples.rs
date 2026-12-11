@@ -4,17 +4,17 @@
 use std::path::Path;
 
 use tacit_core::finder::find_candidates;
-use tacit_core::rule::{Expect, load_rules};
+use tacit_core::project::Project;
+use tacit_core::rule::Expect;
 
 fn check_project(project: &str) {
     let repo = Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../.."));
-    let root = repo.join(project).canonicalize().unwrap();
-    let rules_dir = root.join("tacit/rules");
-    let rules = load_rules(&rules_dir, &Default::default()).unwrap();
+    let project = Project::load(&repo.join(project).join("tacit.yaml")).unwrap();
+    let (root, rules) = (&project.root, &project.rules);
     assert!(!rules.is_empty());
 
     let mut problems = Vec::new();
-    for rule in &rules {
+    for rule in rules {
         for expect in [Expect::Report, Expect::Pass] {
             if !rule.examples.iter().any(|example| example.expect == expect) {
                 problems.push(format!("{}: no example to {expect:?}", rule.id));
@@ -22,10 +22,11 @@ fn check_project(project: &str) {
         }
         for example in &rule.examples {
             let found = find_candidates(
-                &root,
-                &[rules_dir.join(&example.file)],
+                root,
+                &[root.join(&example.file)],
                 std::slice::from_ref(rule),
                 &Default::default(),
+                &project.other_projects,
             )
             .unwrap();
             let labeled = found

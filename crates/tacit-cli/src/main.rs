@@ -1,17 +1,18 @@
 mod eval;
 mod output;
 
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::process::ExitCode;
 use std::time::Instant;
 
-use anyhow::{Context, Result, bail};
+use anyhow::{Result, bail};
 use clap::{Parser, Subcommand, ValueEnum};
 use tacit_core::cache::Cache;
 use tacit_core::changed::ChangedLines;
 use tacit_core::config::{Config, ProviderKind};
 use tacit_core::finder::find_candidates;
-use tacit_core::rule::load_rules;
+use tacit_core::problem::Problems;
+use tacit_core::project::{FILE_NAME, Project};
 use tacit_core::run::{Outcome, judge};
 
 use output::Summary;
@@ -27,7 +28,7 @@ struct Args {
     #[arg(default_value = ".")]
     paths: Vec<PathBuf>,
 
-    /// Config file [default: tacit.json or tacit.yaml in the current directory]
+    /// The top-level tacit.yaml [default: the nearest one with `provider`, here or in a folder above]
     #[arg(short, long, global = true)]
     config: Option<PathBuf>,
 
@@ -90,7 +91,15 @@ fn main() -> ExitCode {
     match run(&Args::parse()) {
         Ok(code) => code,
         Err(error) => {
-            eprintln!("tacit: {error:#}");
+            match error.downcast_ref::<Problems>() {
+                Some(problems) => {
+                    eprint!("{}", output::render_problems(problems));
+                    let count = problems.0.len();
+                    let noun = if count == 1 { "problem" } else { "problems" };
+                    eprintln!("tacit: {count} {noun} in tacit.yaml; nothing was checked");
+                }
+                None => eprintln!("tacit: {error:#}"),
+            }
             ExitCode::from(2)
         }
     }
@@ -98,25 +107,36 @@ fn main() -> ExitCode {
 
 fn run(args: &Args) -> Result<ExitCode> {
     let started = Instant::now();
-    let config_path = match &args.config {
-        Some(path) => path.clone(),
-        None => find_config()?,
+    let cwd = std::env::current_dir()?;
+    let Project {
+        root,
+        mut config,
+        rules,
+        other_projects,
+    } = match &args.config {
+        Some(path) => Project::load(path)?,
+        None => Project::find(&cwd)?,
     };
-    let config = load_config(&config_path, args)?;
-    let root = config_path
-        .canonicalize()?
-        .parent()
-        .context("the config file has no parent directory")?
-        .to_path_buf();
-    let rules = load_rules(&root.join(&config.rules), &config.overrides)?;
+    apply_options(&mut config, args)?;
     if let Some(Command::Eval { rules: only }) = &args.command {
-        return eval::run(&root, &config, rules, only, args.replay);
+        return eval::run(&root, &config, rules, only, args.replay, &other_projects);
     }
 
     // Paths on the command line are relative to the current directory.
-    let cwd = std::env::current_dir()?;
     let paths: Vec<PathBuf> = args.paths.iter().map(|path| cwd.join(path)).collect();
-    let found = find_candidates(&root, &paths, &rules, &config.excluded()?)?;
+    for path in &paths {
+        let Ok(path) = path.canonicalize() else {
+            continue;
+        };
+        if let Some(other) = other_projects.iter().find(|other| path.starts_with(other)) {
+            bail!(
+                "{} belongs to the project of {}; run tacit in that folder",
+                path.display(),
+                other.join(FILE_NAME).display()
+            );
+        }
+    }
+    let found = find_candidates(&root, &paths, &rules, &config.excluded()?, &other_projects)?;
     let mut candidates = found.candidates;
     if let Some(reference) = &args.changed {
         let changed = ChangedLines::since(&root, reference)?;
@@ -162,17 +182,8 @@ fn run(args: &Args) -> Result<ExitCode> {
     })
 }
 
-fn find_config() -> Result<PathBuf> {
-    for name in ["tacit.json", "tacit.yaml"] {
-        if Path::new(name).exists() {
-            return Ok(name.into());
-        }
-    }
-    bail!("no tacit.json or tacit.yaml in the current directory (or pass --config)")
-}
-
-fn load_config(path: &Path, args: &Args) -> Result<Config> {
-    let mut config = Config::load(path)?;
+/// Settings given on the command line win over tacit.yaml.
+fn apply_options(config: &mut Config, args: &Args) -> Result<()> {
     if let Some(provider) = args.provider {
         config.provider = match provider {
             ProviderArg::Typesafe => ProviderKind::Typesafe,
@@ -186,6 +197,5 @@ fn load_config(path: &Path, args: &Args) -> Result<Config> {
     if let Some(budget) = args.budget_usd {
         config.budget.max_cost_usd = budget;
     }
-    config.validate()?;
-    Ok(config)
+    config.validate()
 }

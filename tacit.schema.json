@@ -1,0 +1,155 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "https://raw.githubusercontent.com/Kascea/tacit/main/tacit.schema.json",
+  "title": "tacit.yaml",
+  "description": "Tacit settings and rules. The top-level tacit.yaml has the settings; tacit.yaml files in subfolders only have rules for their folder.",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "provider": {
+      "description": "The decision-model provider. Top-level tacit.yaml only.",
+      "enum": ["typesafe", "foundry", "laya"]
+    },
+    "model": {
+      "description": "A pinned model version, such as jev-1.13.0; never an alias like \"latest\". Top-level tacit.yaml only.",
+      "type": "string",
+      "minLength": 1
+    },
+    "budget": {
+      "description": "Limits for one run. Top-level tacit.yaml only.",
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "maxCandidates": {
+          "description": "Ask about at most this many pieces of code.",
+          "type": "integer",
+          "minimum": 0,
+          "default": 200
+        },
+        "maxCostUsd": {
+          "description": "Spend at most this much on model calls.",
+          "type": "number",
+          "minimum": 0,
+          "default": 0.5
+        }
+      }
+    },
+    "privacy": {
+      "description": "Top-level tacit.yaml only.",
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "exclude": {
+          "description": "Globs of files that are never sent to a model.",
+          "type": "array",
+          "minItems": 1,
+          "items": { "type": "string" }
+        },
+        "redactStringLiterals": {
+          "description": "Not implemented yet; must be false.",
+          "const": false
+        }
+      }
+    },
+    "cache": {
+      "description": "Where judgments are cached, relative to this folder. Top-level tacit.yaml only.",
+      "type": "string",
+      "default": ".tacit/judgments"
+    },
+    "rules": {
+      "description": "The rules. Rules in a subfolder's tacit.yaml only apply inside that folder.",
+      "type": "array",
+      "items": { "$ref": "#/definitions/rule" }
+    }
+  },
+  "definitions": {
+    "rule": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "question"],
+      "properties": {
+        "id": {
+          "description": "A name for the rule, unique in the project.",
+          "type": "string",
+          "minLength": 1
+        },
+        "question": {
+          "description": "Asked about each piece of code; \"yes\" means there is a problem. It can refer to `code`, `comment` and `match`.",
+          "type": "string",
+          "minLength": 1
+        },
+        "check": {
+          "description": "What to ask about.",
+          "default": "function",
+          "oneOf": [
+            { "const": "function", "description": "Each function or method." },
+            { "const": "commented-function", "description": "Each function or method that has a comment or docstring." },
+            { "const": "file", "description": "Each whole file. Needs `files` or `languages`." },
+            { "const": "match", "description": "Only the code that `match` finds." }
+          ]
+        },
+        "files": {
+          "description": "Only files matching these globs, relative to the folder of this tacit.yaml. `*` stays in one folder; `**` crosses folders.",
+          "type": "array",
+          "minItems": 1,
+          "items": { "type": "string" }
+        },
+        "languages": {
+          "description": "Only these languages, such as csharp, python or typescript.",
+          "type": "array",
+          "minItems": 1,
+          "items": { "type": "string" }
+        },
+        "match": {
+          "description": "An ast-grep rule (https://ast-grep.github.io/reference/rule.html): only ask where it matches. Needs `languages`.",
+          "type": "object"
+        },
+        "message": {
+          "description": "Shown in reports instead of the question.",
+          "type": "string"
+        },
+        "report": {
+          "description": "Report scores from here up.",
+          "type": "number",
+          "minimum": 0,
+          "maximum": 1,
+          "default": 0.85
+        },
+        "escalate": {
+          "description": "Scores from here up to `report` need a person to look. Not above `report`.",
+          "type": "number",
+          "minimum": 0,
+          "maximum": 1,
+          "default": 0.6
+        },
+        "severity": {
+          "description": "`error` fails the run.",
+          "enum": ["warning", "error"],
+          "default": "warning"
+        },
+        "examples": {
+          "description": "Labeled code for `tacit eval`.",
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["file", "expect"],
+            "properties": {
+              "file": {
+                "description": "Relative to the folder of this tacit.yaml.",
+                "type": "string"
+              },
+              "in": {
+                "description": "The function or type the label is about. Without it, the whole file.",
+                "type": "string"
+              },
+              "expect": {
+                "enum": ["report", "pass"]
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+}

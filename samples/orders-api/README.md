@@ -12,9 +12,9 @@ set -a; . ../../.env; set +a # TYPESAFE_API_KEY and TYPESAFE_BASE_URL
 ../../target/debug/tacit eval # only the labeled places below, compared with their labels
 ```
 
-`tacit/rules` has one file per rule. Each names a method or type that should be reported and one
-that should pass (`examples`). Those labels are only in the rule files: a comment such as `// BAD`
-in the code would give the model the answer.
+[tacit.yaml](tacit.yaml) holds the 28 rules. Each names a method or type that should be reported
+and one that should pass (`examples`). Those labels are only in tacit.yaml: a comment such as
+`// BAD` in the code would give the model the answer.
 
 | Area | Rule | Should be reported | Should pass |
 |---|---|---|---|

@@ -28,6 +28,7 @@ pub fn find_candidates(
     paths: &[PathBuf],
     rules: &[Rule],
     excluded: &GlobSet,
+    other_projects: &[PathBuf],
 ) -> Result<Found> {
     let mut files = BTreeMap::new();
     for path in paths {
@@ -36,7 +37,11 @@ pub fn find_candidates(
             .join(path)
             .canonicalize()
             .with_context(|| format!("cannot read {}", path.display()))?;
-        for entry in WalkBuilder::new(path).build() {
+        let skip = other_projects.to_vec();
+        let walk = WalkBuilder::new(path)
+            .filter_entry(move |entry| !skip.iter().any(|other| entry.path() == other))
+            .build();
+        for entry in walk {
             let entry = entry?;
             if !entry.file_type().is_some_and(|kind| kind.is_file()) {
                 continue;
@@ -216,7 +221,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let root = dir.path().canonicalize().unwrap();
         std::fs::write(root.join(file), source).unwrap();
-        find_candidates(&root, &[".".into()], &[rule], &GlobSet::empty())
+        find_candidates(&root, &[".".into()], &[rule], &GlobSet::empty(), &[])
             .unwrap()
             .candidates
     }
@@ -429,8 +434,8 @@ mod tests {
         let mut globs = globset::GlobSetBuilder::new();
         globs.add(globset::Glob::new("secret/**").unwrap());
         let globs = globs.build().unwrap();
-        let found = find_candidates(&root, &["secret/a.ts".into()], &rules, &globs).unwrap();
+        let found = find_candidates(&root, &["secret/a.ts".into()], &rules, &globs, &[]).unwrap();
         assert_eq!(found.files_scanned, 0);
-        assert!(find_candidates(&root, &["../b.ts".into()], &rules, &globs).is_err());
+        assert!(find_candidates(&root, &["../b.ts".into()], &rules, &globs, &[]).is_err());
     }
 }

@@ -1,6 +1,6 @@
 //! `tacit eval`: does the model agree with each rule's labeled examples?
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 use anyhow::{Result, ensure};
@@ -18,6 +18,7 @@ pub fn run(
     mut rules: Vec<Rule>,
     only: &[String],
     replay: bool,
+    other_projects: &[PathBuf],
 ) -> Result<ExitCode> {
     for id in only {
         ensure!(
@@ -27,14 +28,14 @@ pub fn run(
     }
     rules.retain(|rule| only.is_empty() || only.contains(&rule.id));
 
-    let rules_dir = root.join(&config.rules);
     let excluded = config.excluded()?;
     let mut candidates = Vec::new();
     let mut labels = Vec::new();
     for rule in &rules {
         for example in &rule.examples {
-            let paths = [rules_dir.join(&example.file)];
-            let found = find_candidates(root, &paths, std::slice::from_ref(rule), &excluded)?;
+            let paths = [root.join(&example.file)];
+            let one = std::slice::from_ref(rule);
+            let found = find_candidates(root, &paths, one, &excluded, other_projects)?;
             let start = candidates.len();
             candidates.extend(
                 found

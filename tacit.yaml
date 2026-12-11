@@ -1,0 +1,18 @@
+# yaml-language-server: $schema=https://raw.githubusercontent.com/Kascea/tacit/main/tacit.schema.json
+# Settings, then the rules. Paths are relative to this folder.
+provider: typesafe
+model: jev-1.13.0 # always pinned, never "latest"
+budget: { maxCandidates: 200, maxCostUsd: 0.50 }
+
+rules:
+  - id: comment-matches-code
+    question: Does `comment` claim something that is not true of `code`?
+    check: commented-function
+    message: The comment on this function may not match what it does
+    examples:
+      - { file: tacit/examples/stale-comment.ts, expect: report }
+      - { file: tacit/examples/stale-comment.py, expect: report }
+      - { file: tacit/examples/stale-comment.cs, expect: report }
+      - { file: tacit/examples/accurate-comment.ts, expect: pass }
+      - { file: tacit/examples/accurate-comment.py, expect: pass }
+      - { file: tacit/examples/accurate-comment.cs, expect: pass }

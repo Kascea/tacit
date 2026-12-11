@@ -1,0 +1,289 @@
+# yaml-language-server: $schema=https://raw.githubusercontent.com/Kascea/tacit/main/tacit.schema.json
+# Settings, then the rules. Paths are relative to this folder.
+provider: typesafe
+model: jev-1.13.0
+budget: { maxCandidates: 300, maxCostUsd: 0.05 }
+
+rules:
+  - id: async-all-the-way
+    question: 'Can `match` block the thread because the task it reads may not have finished yet?'
+    message: 'This may block a thread on async work'
+    languages: [csharp]
+    match:
+      any:
+        - { kind: member_access_expression, regex: '\.Result$' }
+        - { kind: invocation_expression, regex: '\.(Wait|GetResult)\(\)$' }
+    examples:
+      - { file: src/OrdersApi/Services/PricingService.cs, in: TotalFor, expect: report }
+      - { file: src/OrdersApi/Services/PricingService.cs, in: RatesForAsync, expect: pass }
+
+  - id: authorization-matches-intent
+    question: 'Only the Support and Admin roles may delete data or move money. Can a signed-in user without those roles do so through the action in `match`?'
+    message: 'This endpoint may be open to too many people'
+    check: file
+    languages: [csharp]
+    files: ['**/Controllers/*Controller.cs']
+    match:
+      kind: method_declaration
+      has: { kind: attribute_list, regex: '^\[Http' }
+    report: 0.7
+    examples:
+      - { file: src/OrdersApi/Controllers/CustomersController.cs, in: Delete, expect: report }
+      - { file: src/OrdersApi/Controllers/RefundsController.cs, in: Refund, expect: pass }
+
+  - id: comments-tell-the-truth
+    question: 'Does `comment` describe behavior that `code` does not have?'
+    message: 'The comment on this function may not match what it does'
+    check: commented-function
+    languages: [csharp]
+    report: 0.7
+    examples:
+      - { file: src/OrdersApi/Domain/Order.cs, in: TotalWithTax, expect: report }
+      - { file: src/OrdersApi/Domain/Order.cs, in: UnitCount, expect: pass }
+
+  - id: config-not-constants
+    question: 'Does `code` hard-code a business setting, such as a price, rate or threshold, that should come from configuration?'
+    message: 'This value may belong in configuration'
+    languages: [csharp]
+    files: ['**/Services/**']
+    examples:
+      - { file: src/OrdersApi/Services/ShippingCalculator.cs, in: ShippingCost, expect: report }
+      - { file: src/OrdersApi/Services/ShippingCalculator.cs, in: HandlingFee, expect: pass }
+
+  - id: consistent-error-responses
+    question: 'This API reports every failure with an error status code, such as `NotFound()` or `Problem(...)`. Does `code` report a failure in another way?'
+    message: 'This error may not have the same shape as the rest of the API'
+    languages: [csharp]
+    files: ['**/Controllers/*Controller.cs']
+    examples:
+      - { file: src/OrdersApi/Controllers/RefundsController.cs, in: Refund, expect: report }
+      - { file: src/OrdersApi/Controllers/RefundsController.cs, in: GetRefund, expect: pass }
+
+  - id: disposal-is-clear
+    question: 'Is the resource created in `match` left undisposed when `code` finishes or throws?'
+    message: 'This resource may never be disposed'
+    languages: [csharp]
+    match: { kind: object_creation_expression, regex: '^new (\w*Stream|Stream(Reader|Writer)|TcpClient|HttpRequestMessage|CancellationTokenSource)\b' }
+    examples:
+      - { file: src/OrdersApi/Services/OrderReportService.cs, in: ExportCsvAsync, expect: report }
+      - { file: src/OrdersApi/Services/OrderReportService.cs, in: ExportSkusAsync, expect: pass }
+
+  - id: domain-language
+    question: 'Our glossary is: Order, OrderLine (one product and its quantity in an order), Customer, Tenant, Quote, Refund. Is the type in `code` one of these concepts under a different name?'
+    message: 'This name may not use our domain''s terms'
+    check: match
+    languages: [csharp]
+    files: ['**/Domain/**', '**/Contracts/**']
+    match: { any: [{ kind: class_declaration }, { kind: record_declaration }] }
+    report: 0.7
+    examples:
+      - { file: src/OrdersApi/Contracts/Contracts.cs, in: PurchaseItem, expect: report }
+      - { file: src/OrdersApi/Domain/OrderLine.cs, in: OrderLine, expect: pass }
+
+  - id: domain-logic-in-domain
+    question: 'Does the service method in `code` decide whether an entity may change state by inspecting that entity''s own data, which the entity could do itself?'
+    message: 'This decision may belong on the entity it reads from'
+    languages: [csharp]
+    files: ['**/Services/**']
+    examples:
+      - { file: src/OrdersApi/Services/OrderService.cs, in: CancelAsync, expect: report }
+      - { file: src/OrdersApi/Services/OrderService.cs, in: ShipAsync, expect: pass }
+
+  - id: input-validated-at-boundary
+    question: 'Does `code` build a file path, query or command from a request value without checking that value first?'
+    message: 'This input may be used before it is checked'
+    languages: [csharp]
+    files: ['**/Controllers/*Controller.cs']
+    examples:
+      - { file: src/OrdersApi/Controllers/ImportsController.cs, in: Download, expect: report }
+      - { file: src/OrdersApi/Controllers/ImportsController.cs, in: Delete, expect: pass }
+
+  - id: log-level-too-mild
+    question: 'Does `match` log a failed operation at a level that is hidden by default, such as Debug or Trace?'
+    message: 'A real failure may be logged where nobody will see it'
+    languages: [csharp]
+    match: { kind: invocation_expression, regex: '^\w+\.Log(Trace|Debug|Information|Warning|Error|Critical)\(' }
+    examples:
+      - { file: src/OrdersApi/Services/PaymentService.cs, in: ChargeAsync, expect: report }
+      - { file: src/OrdersApi/Services/PaymentService.cs, in: RefundAsync, expect: pass }
+
+  - id: log-level-too-severe
+    question: 'Does `match` log an ordinary event, such as a record not being found, as an error or a critical failure?'
+    message: 'An ordinary event may be logged as a serious failure'
+    languages: [csharp]
+    match: { kind: invocation_expression, regex: '^\w+\.Log(Trace|Debug|Information|Warning|Error|Critical)\(' }
+    examples:
+      - { file: src/OrdersApi/Controllers/CustomersController.cs, in: Get, expect: report }
+      - { file: src/OrdersApi/Services/PaymentService.cs, in: RefundAsync, expect: pass }
+
+  - id: meaningful-exceptions
+    question: 'Does the exception in `match` fail to say which condition was not met?'
+    message: 'The caller may not be able to act on this exception'
+    languages: [csharp]
+    match:
+      any:
+        - { kind: throw_statement, has: { kind: object_creation_expression } }
+        - { kind: throw_expression }
+    examples:
+      - { file: src/OrdersApi/Domain/Order.cs, in: Refund, expect: report }
+      - { file: src/OrdersApi/Domain/Order.cs, in: Ship, expect: pass }
+
+  - id: multi-tenant-safety
+    question: 'Each order and customer belongs to one tenant, and nothing adds a tenant filter automatically. Can the query in `code` return rows of any tenant?'
+    message: 'This query may reach another tenant''s data'
+    languages: [csharp]
+    files: ['**/Persistence/*Repository.cs']
+    match: { kind: invocation_expression, regex: '^db\.\w+\s*\.(Include|Where|First|Single|Find|OrderBy)[^;]*Async\([^;]*$' }
+    examples:
+      - { file: src/OrdersApi/Infrastructure/Persistence/OrderRepository.cs, in: FindAsync, expect: report }
+      - { file: src/OrdersApi/Infrastructure/Persistence/CustomerRepository.cs, in: FindAsync, expect: pass }
+
+  - id: names-say-what-they-do
+    question: 'Does the method in `code` have an important side effect that its name does not mention?'
+    message: 'This method may do more than its name says'
+    languages: [csharp]
+    files: ['**/Services/**']
+    examples:
+      - { file: src/OrdersApi/Services/CustomerService.cs, in: GetCustomerAsync, expect: report }
+      - { file: src/OrdersApi/Services/CustomerService.cs, in: RenameCustomerAsync, expect: pass }
+
+  - id: no-leaky-abstractions
+    question: 'Does the interface in `code` expose how data is stored or sent, such as SQL, HTTP or Entity Framework types, to its callers?'
+    message: 'This interface may expose storage or transport details'
+    check: match
+    languages: [csharp]
+    files: ['**/Abstractions/**']
+    match: { kind: interface_declaration }
+    examples:
+      - { file: src/OrdersApi/Abstractions/IOrderRepository.cs, in: IOrderRepository, expect: report }
+      - { file: src/OrdersApi/Abstractions/ICustomerRepository.cs, in: ICustomerRepository, expect: pass }
+
+  - id: no-n-plus-one
+    question: 'Does the body of the loop in `match` make a separate database or network request for each item?'
+    message: 'This loop may make one call per item'
+    languages: [csharp]
+    files: ['**/Services/**']
+    match: { kind: foreach_statement }
+    examples:
+      - { file: src/OrdersApi/Services/OrderService.cs, in: GetSummariesAsync, expect: report }
+      - { file: src/OrdersApi/Services/OrderService.cs, in: GetOpenSummariesAsync, expect: pass }
+
+  - id: no-sensitive-data-in-logs
+    question: 'Does the log message in `match` include personal data, a password or a token?'
+    message: 'This log message may contain personal data or a secret'
+    languages: [csharp]
+    match: { kind: invocation_expression, regex: '^\w+\.Log(Trace|Debug|Information|Warning|Error|Critical)\(' }
+    examples:
+      - { file: src/OrdersApi/Controllers/CustomersController.cs, in: Create, expect: report }
+      - { file: src/OrdersApi/Controllers/OrdersController.cs, in: Place, expect: pass }
+
+  - id: no-swallowed-failures
+    question: 'Does the catch block in `match` hide a failure that the caller of `code` needed to know about?'
+    message: 'This catch block may hide a failure the caller needs to know about'
+    languages: [csharp]
+    match: { kind: catch_clause }
+    examples:
+      - { file: src/OrdersApi/Services/PaymentService.cs, in: ChargeAsync, expect: report }
+      - { file: src/OrdersApi/Services/PaymentService.cs, in: TrySendReceiptAsync, expect: pass }
+
+  - id: one-reason-to-change
+    question: 'Does the class in `code` do several unrelated jobs?'
+    message: 'This class may have more than one responsibility'
+    check: match
+    languages: [csharp]
+    files: ['**/Services/**']
+    match: { kind: class_declaration }
+    examples:
+      - { file: src/OrdersApi/Services/OrderReportService.cs, in: OrderReportService, expect: report }
+      - { file: src/OrdersApi/Services/ShippingCalculator.cs, in: ShippingCalculator, expect: pass }
+
+  - id: pagination-for-collections
+    question: 'Does the endpoint in `code` return a list without passing on any page size or limit?'
+    message: 'This endpoint may return an unlimited number of items'
+    languages: [csharp]
+    files: ['**/Controllers/*Controller.cs']
+    examples:
+      - { file: src/OrdersApi/Controllers/CustomersController.cs, in: List, expect: report }
+      - { file: src/OrdersApi/Controllers/OrdersController.cs, in: List, expect: pass }
+
+  - id: retries-are-safe
+    question: 'Does the loop in `match` retry a charge, order or other change without an idempotency key?'
+    message: 'This retry may repeat something that is not safe to repeat'
+    languages: [csharp]
+    match:
+      any: [{ kind: for_statement }, { kind: while_statement }, { kind: do_statement }]
+      has: { kind: catch_clause, stopBy: end }
+    examples:
+      - { file: src/OrdersApi/Infrastructure/PaymentGateway.cs, in: CaptureAsync, expect: report }
+      - { file: src/OrdersApi/Infrastructure/PaymentGateway.cs, in: RefundAsync, expect: pass }
+
+  - id: right-home-for-code
+    question: 'The Domain folder is only for business concepts and rules, with no network, file or database access. Does `code` belong in another folder?'
+    message: 'This file may belong in another folder'
+    check: file
+    languages: [csharp]
+    files: ['**/Domain/**']
+    examples:
+      - { file: src/OrdersApi/Domain/InvoiceUploader.cs, expect: report }
+      - { file: src/OrdersApi/Domain/Order.cs, expect: pass }
+
+  - id: stale-feature-flags
+    question: 'Does `code` suggest that the feature flag in `match` is already on for everyone?'
+    message: 'This flag may be fully rolled out, leaving dead code behind'
+    languages: [csharp]
+    match: { kind: invocation_expression, regex: '^\w+\.IsEnabled\(' }
+    report: 0.7
+    examples:
+      - { file: src/OrdersApi/Services/PricingService.cs, in: DiscountFor, expect: report }
+      - { file: src/OrdersApi/Services/PricingService.cs, in: RefundBatchSize, expect: pass }
+
+  - id: tests-test-the-claim
+    question: 'Does the name of the test in `code` claim something that its assertions would not catch if it were broken?'
+    message: 'This test may not check what its name says'
+    languages: [csharp]
+    files: ['tests/**']
+    match:
+      kind: method_declaration
+      has: { kind: attribute_list, regex: 'Fact|Theory' }
+    examples:
+      - { file: tests/OrdersApi.Tests/OrderTests.cs, in: TotalWithTax_subtracts_the_discount_before_adding_tax, expect: report }
+      - { file: tests/OrdersApi.Tests/OrderTests.cs, in: Ship_rejects_a_cancelled_order_and_leaves_it_cancelled, expect: pass }
+
+  - id: thin-controllers
+    question: 'Does the controller action in `code` apply business rules itself, instead of only checking the request, calling a service and returning the result?'
+    message: 'This action may contain business logic that belongs in a service'
+    languages: [csharp]
+    files: ['**/Controllers/*Controller.cs']
+    examples:
+      - { file: src/OrdersApi/Controllers/OrdersController.cs, in: GetQuote, expect: report }
+      - { file: src/OrdersApi/Controllers/OrdersController.cs, in: Place, expect: pass }
+
+  - id: timeouts-on-outgoing-calls
+    question: '`HttpClient` calls time out after 10 seconds in this project, but sockets and streams wait forever unless they are given a cancellation token. Can the call in `match` wait forever?'
+    message: 'This call may wait forever'
+    languages: [csharp]
+    files: ['**/Infrastructure/**']
+    match: { kind: await_expression, regex: '\.(Connect|Read|Send|Get|Post|Put)\w*Async\(' }
+    examples:
+      - { file: src/OrdersApi/Infrastructure/WarehouseClient.cs, in: ReserveAsync, expect: report }
+      - { file: src/OrdersApi/Infrastructure/WarehouseClient.cs, in: ReleaseAsync, expect: pass }
+
+  - id: todos-are-actionable
+    question: 'Is the TODO in `code` too vague for someone else to know what to do and why?'
+    message: 'This TODO may not say enough for someone else to act on it'
+    check: match
+    languages: [csharp]
+    match: { kind: comment, regex: 'TODO' }
+    examples:
+      - { file: src/OrdersApi/Services/ShippingCalculator.cs, in: ShippingCost, expect: report }
+      - { file: src/OrdersApi/Services/OrderService.cs, in: ShipAsync, expect: pass }
+
+  - id: use-our-abstractions
+    question: 'Our wrappers are `IClock` for the time and `IFileStore` for saving files. Does `match` bypass them, in a class that does not implement either one?'
+    message: 'This may bypass one of our wrappers'
+    check: file
+    languages: [csharp]
+    match: { kind: member_access_expression, regex: '^(System\.IO\.)?(DateTime(Offset)?\.(Utc)?Now|File\.Write\w+)$' }
+    examples:
+      - { file: src/OrdersApi/Services/OrderReportService.cs, in: DeleteOldOrdersAsync, expect: report }
+      - { file: src/OrdersApi/Infrastructure/LocalFileStore.cs, in: SaveAsync, expect: pass }

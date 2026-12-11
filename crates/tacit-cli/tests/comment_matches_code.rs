@@ -12,9 +12,10 @@ use std::process::{Command, Output};
 use std::sync::{Arc, Mutex};
 
 use serde_json::{Value, json};
-use tacit_core::rule::{Rule, load_rules};
+use tacit_core::project::Project;
+use tacit_core::rule::Rule;
 
-const RULES: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../tacit/rules");
+const REPO: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../..");
 
 /// Answers each request with `score(state)` and records the request bodies.
 struct FakeModel {
@@ -74,32 +75,23 @@ impl FakeModel {
 }
 
 fn starter_rule() -> Rule {
-    let rules = load_rules(Path::new(RULES), &Default::default()).unwrap();
-    let mut rules = rules.into_iter();
+    let project = Project::load(&Path::new(REPO).join("tacit.yaml")).unwrap();
+    let mut rules = project.rules.into_iter();
     rules
         .find(|rule| rule.id == "comment-matches-code")
         .unwrap()
 }
 
-/// A project holding the starter rule and its examples as source files.
+/// A copy of this repo's tacit.yaml, with the starter rule's examples.
 fn project() -> tempfile::TempDir {
     let dir = tempfile::tempdir().unwrap();
-    let rules = dir.path().join("tacit/rules");
-    let src = dir.path().join("src");
-    std::fs::create_dir_all(&rules).unwrap();
-    std::fs::create_dir_all(&src).unwrap();
-    let from = Path::new(RULES);
-    let rule = "comment-matches-code.yaml";
-    std::fs::copy(from.join(rule), rules.join(rule)).unwrap();
+    let repo = Path::new(REPO);
+    std::fs::copy(repo.join("tacit.yaml"), dir.path().join("tacit.yaml")).unwrap();
     for example in starter_rule().examples {
-        let name = example.file.file_name().unwrap();
-        std::fs::copy(from.join(&example.file), src.join(name)).unwrap();
+        let target = dir.path().join(&example.file);
+        std::fs::create_dir_all(target.parent().unwrap()).unwrap();
+        std::fs::copy(repo.join(&example.file), target).unwrap();
     }
-    std::fs::write(
-        dir.path().join("tacit.json"),
-        r#"{ "provider": "typesafe", "model": "jev-1.13.0" }"#,
-    )
-    .unwrap();
     dir
 }
 
@@ -145,9 +137,9 @@ fn reports_stale_comments_and_passes_accurate_ones_in_every_language() {
     assert_eq!(
         reported,
         [
-            "src/stale-comment.cs",
-            "src/stale-comment.py",
-            "src/stale-comment.ts"
+            "tacit/examples/stale-comment.cs",
+            "tacit/examples/stale-comment.py",
+            "tacit/examples/stale-comment.ts"
         ]
     );
     assert!(
@@ -193,12 +185,6 @@ fn middle_scores_need_a_person_and_never_fail_the_run() {
 #[test]
 fn eval_fails_when_the_model_disagrees_with_a_label() {
     let project = project();
-    let examples = project.path().join("tacit/rules/examples");
-    std::fs::create_dir(&examples).unwrap();
-    for example in starter_rule().examples {
-        let target = project.path().join("tacit/rules").join(&example.file);
-        std::fs::copy(Path::new(RULES).join(&example.file), target).unwrap();
-    }
     let eval = |args: &[&str], model| {
         let output = tacit(project.path(), &[&["eval"], args].concat(), model);
         (output.status.code(), stdout(&output))

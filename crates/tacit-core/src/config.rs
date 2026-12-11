@@ -1,39 +1,43 @@
-use std::collections::BTreeMap;
-use std::path::{Path, PathBuf};
+//! Project settings: the top of the top-level tacit.yaml.
 
-use anyhow::{Context, Result, ensure};
+use std::path::PathBuf;
+
+use anyhow::{Context, Result, bail};
 use globset::{Glob, GlobSet, GlobSetBuilder};
-use serde::Deserialize;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
-#[serde(rename_all = "lowercase")]
+use crate::problem::{Checker, Fields};
+use crate::yaml::Node;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ProviderKind {
     Typesafe,
     Foundry,
     Laya,
 }
 
-// Unknown fields are errors everywhere: a misspelled `privacy` or `enabled`
-// key must not be silently ignored.
-#[derive(Debug, Clone, Deserialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub(crate) const PROVIDERS: &[&str] = &["typesafe", "foundry", "laya"];
+
+/// Settings only the top-level tacit.yaml may have. `rules` is allowed in every one.
+pub(crate) const SETTINGS: &[&str] = &["provider", "model", "budget", "privacy", "cache"];
+
+pub(crate) const MINIMAL_EXAMPLE: &str = "\
+provider: typesafe
+model: jev-1.13.0
+rules:
+  - id: swallowed-errors
+    question: Does `code` catch an error and then ignore it?";
+
+#[derive(Debug, Clone)]
 pub struct Config {
     pub provider: ProviderKind,
     pub model: String,
-    #[serde(default = "default_rules")]
-    pub rules: PathBuf,
-    #[serde(default)]
     pub budget: Budget,
-    #[serde(default)]
-    pub overrides: BTreeMap<String, Override>,
-    #[serde(default)]
     pub privacy: Privacy,
-    #[serde(default = "default_cache")]
+    /// Relative to the project root.
     pub cache: PathBuf,
 }
 
-#[derive(Debug, Clone, Deserialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields, default)]
+#[derive(Debug, Clone)]
 pub struct Budget {
     pub max_candidates: usize,
     pub max_cost_usd: f64,
@@ -48,68 +52,22 @@ impl Default for Budget {
     }
 }
 
-#[derive(Debug, Clone, Default, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct Override {
-    pub enabled: Option<bool>,
-    pub report: Option<f64>,
-    pub escalate: Option<f64>,
-}
-
-#[derive(Debug, Clone, Default, Deserialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields, default)]
+#[derive(Debug, Clone, Default)]
 pub struct Privacy {
+    /// Globs, relative to the project root, of files never sent to a model.
     pub exclude: Vec<String>,
-    pub redact_string_literals: bool,
-}
-
-fn default_rules() -> PathBuf {
-    "tacit/rules".into()
-}
-
-fn default_cache() -> PathBuf {
-    ".tacit/judgments".into()
 }
 
 impl Config {
-    pub fn load(path: &Path) -> Result<Self> {
-        let text = std::fs::read_to_string(path)
-            .with_context(|| format!("cannot read config {}", path.display()))?;
-        let is_yaml = path
-            .extension()
-            .is_some_and(|ext| ext == "yaml" || ext == "yml");
-        let config: Self = if is_yaml {
-            ast_grep_config::from_str(&text).map_err(anyhow::Error::from)
-        } else {
-            // JSON5 so that comments are allowed in tacit.json.
-            json5::from_str(&text).map_err(anyhow::Error::from)
-        }
-        .with_context(|| format!("invalid config {}", path.display()))?;
-        config
-            .validate()
-            .with_context(|| format!("invalid config {}", path.display()))?;
-        Ok(config)
-    }
-
-    /// Also call this after applying command-line overrides.
+    /// Check settings changed on the command line.
     pub fn validate(&self) -> Result<()> {
-        let model = self.model.trim();
-        ensure!(!model.is_empty(), "`model` is empty");
-        ensure!(
-            !["latest", "preview"].iter().any(|tag| model.ends_with(tag)),
-            "`model` must be a pinned version, but {model:?} is a moving alias"
-        );
-        ensure!(
-            self.budget.max_cost_usd >= 0.0,
-            "the cost budget must be zero or more"
-        );
-        // Refuse rather than send code the user asked us to redact.
-        ensure!(
-            !self.privacy.redact_string_literals,
-            "`privacy.redactStringLiterals` is not implemented yet; \
-             set it to false, or use `privacy.exclude` to keep files from being sent"
-        );
-        self.excluded().map(|_| ())
+        if let Err(why) = check_model(&self.model) {
+            bail!("--model: {why}");
+        }
+        if self.budget.max_cost_usd < 0.0 {
+            bail!("--budget-usd must be zero or more");
+        }
+        Ok(())
     }
 
     /// Files that must never be sent to a model.
@@ -125,39 +83,117 @@ impl Config {
     }
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn parse(text: &str) -> Result<Config> {
-        let config: Config = json5::from_str(text)?;
-        config.validate()?;
-        Ok(config)
+fn check_model(model: &str) -> Result<(), String> {
+    let model = model.trim();
+    if model.is_empty() {
+        return Err("the model is empty".into());
     }
-
-    #[test]
-    fn accepts_comments_and_fills_defaults() {
-        let config = parse(
-            r#"{ "provider": "typesafe", // hosted
-                 "model": "jev-1.13.0" }"#,
-        )
-        .unwrap();
-        assert_eq!(config.budget.max_candidates, 200);
-        assert_eq!(config.rules, Path::new("tacit/rules"));
+    if ["latest", "preview"].iter().any(|tag| model.ends_with(tag)) {
+        return Err(format!(
+            "{model:?} is a moving alias, and the model must be a pinned version such as jev-1.13.0"
+        ));
     }
+    Ok(())
+}
 
-    #[test]
-    fn rejects_moving_model_aliases() {
-        assert!(parse(r#"{"provider": "typesafe", "model": "jev-latest"}"#).is_err());
-    }
-
-    #[test]
-    fn rejects_unknown_and_unimplemented_privacy_settings() {
-        for privacy in [r#"{"exlude": []}"#, r#"{"redactStringLiterals": true}"#] {
-            let text = format!(
-                r#"{{"provider": "typesafe", "model": "jev-1.13.0", "privacy": {privacy}}}"#
+/// The settings in `fields`, the entries of the top-level tacit.yaml.
+pub(crate) fn parse(c: &mut Checker, fields: &Fields, file: &Node) -> Option<Config> {
+    let before = c.count();
+    let required = |c: &mut Checker, name: &str, example: &str| {
+        let value = fields.value(name);
+        if value.is_none() {
+            let help = format!(
+                "for example: {name}: {example}\n\nA minimal tacit.yaml:\n{MINIMAL_EXAMPLE}"
             );
-            assert!(parse(&text).is_err(), "{privacy}");
+            c.report_at(
+                file.start,
+                0,
+                format!("tacit.yaml needs `{name}`"),
+                Some(help),
+            );
+        }
+        value
+    };
+    let provider = required(c, "provider", "typesafe").and_then(|node| {
+        Some(match c.choice("provider", node, PROVIDERS)? {
+            "typesafe" => ProviderKind::Typesafe,
+            "foundry" => ProviderKind::Foundry,
+            _ => ProviderKind::Laya,
+        })
+    });
+    let model = required(c, "model", "jev-1.13.0").and_then(|node| {
+        let model = c.string("model", node)?;
+        match check_model(&model) {
+            Ok(()) => Some(model),
+            Err(why) => {
+                c.report(node, why, None);
+                None
+            }
+        }
+    });
+
+    let mut budget = Budget::default();
+    if let Some(node) = fields.value("budget") {
+        let known = ["maxCandidates", "maxCostUsd"];
+        if let Some(entries) = c.fields(node, "`budget`", &known, &|_| None) {
+            if let Some(node) = entries.value("maxCandidates") {
+                budget.max_candidates = c.whole_number("maxCandidates", node).unwrap_or(0);
+            }
+            if let Some(node) = entries.value("maxCostUsd") {
+                let cost = c.number("maxCostUsd", node, 0.0, f64::INFINITY);
+                budget.max_cost_usd = cost.unwrap_or(0.0);
+            }
         }
     }
+
+    let mut privacy = Privacy::default();
+    if let Some(node) = fields.value("privacy") {
+        let known = ["exclude", "redactStringLiterals"];
+        if let Some(entries) = c.fields(node, "`privacy`", &known, &|_| None) {
+            if let Some(node) = entries.value("exclude") {
+                for (glob, node) in c
+                    .strings("exclude", node, "['**/secrets/**']")
+                    .unwrap_or_default()
+                {
+                    match Glob::new(&glob) {
+                        Ok(_) => privacy.exclude.push(glob),
+                        Err(error) => {
+                            c.report(
+                                node,
+                                format!("`{glob}` is not a valid glob: {}", error.kind()),
+                                None,
+                            );
+                        }
+                    }
+                }
+            }
+            // Refuse rather than send code the user asked us to redact.
+            if let Some(node) = entries.value("redactStringLiterals")
+                && c.boolean("redactStringLiterals", node) == Some(true)
+            {
+                let help = "use `privacy.exclude` to keep files from being sent";
+                c.report(
+                    node,
+                    "`redactStringLiterals` is not implemented yet",
+                    Some(help.into()),
+                );
+            }
+        }
+    }
+
+    let cache = match fields.value("cache") {
+        Some(node) => c.string("cache", node).map(PathBuf::from),
+        None => Some(".tacit/judgments".into()),
+    };
+
+    if c.count() > before {
+        return None;
+    }
+    Some(Config {
+        provider: provider?,
+        model: model?,
+        budget,
+        privacy,
+        cache: cache?,
+    })
 }
