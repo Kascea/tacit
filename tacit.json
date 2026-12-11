@@ -1,0 +1,7 @@
+{
+  "provider": "typesafe",
+  "model": "jev-1.13.0", // always pinned, never "latest"
+  "rules": "tacit/rules",
+  "budget": { "maxCandidates": 200, "maxCostUsd": 0.50 },
+  "cache": ".tacit/judgments"
+}
