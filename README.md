@@ -15,19 +15,44 @@ that score high enough. The answers are judgments, not proofs, so findings are w
 
 ## Install
 
-Tacit is a single binary; Rust is not needed:
+Tacit is a single binary, so Rust is not needed. There are builds for macOS (Apple silicon and
+Intel) and Linux (x64 and arm64). The Linux builds need glibc 2.35 or newer, such as Ubuntu 22.04.
+There is no Windows build yet.
+
+### On your machine
+
+1. Install the latest release:
+
+   ```sh
+   curl -fsSL https://raw.githubusercontent.com/Kascea/tacit/main/install.sh | sh
+   ```
+
+   [install.sh](install.sh) downloads the build for your system, checks it against the release's
+   checksums and installs it to `/usr/local/bin`. It asks for your password if that needs `sudo`.
+
+2. Check that it works:
+
+   ```sh
+   tacit --version
+   ```
+
+To install a particular version, or to install somewhere `sudo` is not needed:
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/Kascea/tacit/main/install.sh | sh
+curl -fsSL https://raw.githubusercontent.com/Kascea/tacit/main/install.sh | sh -s -- v0.1.1
+curl -fsSL https://raw.githubusercontent.com/Kascea/tacit/main/install.sh | TACIT_INSTALL_DIR=~/.local/bin sh
 ```
 
-[install.sh](install.sh) downloads the latest release, verifies its checksum and installs it to
-`/usr/local/bin`, with `sudo` if needed. Set `TACIT_INSTALL_DIR` on the `sh` command to use another
-directory. Add `-s -- v0.1.1` after `sh` to install that version. You can also download a binary
-yourself from the [releases](https://github.com/Kascea/tacit/releases).
+To update, run the install command again. To uninstall, delete the `tacit` file it installed.
 
-There are builds for `macos-arm64` (Apple silicon), `macos-x64` (Intel), `linux-x64` and
-`linux-arm64`. The Linux ones need glibc 2.35 or newer, such as Ubuntu 22.04.
+To install by hand, download the `.tar.gz` for your system from the
+[releases](https://github.com/Kascea/tacit/releases), extract it, and move `tacit` to a directory
+on your `PATH`.
+
+### In CI
+
+Use the [GitHub Action](#github-actions) on GitHub, and the install script in
+[Azure Pipelines](#azure-pipelines) and anywhere else.
 
 ## Run
 
@@ -58,8 +83,12 @@ The exit code decides whether the build passes:
 | 1 | A rule with `severity: error` reported something, or there were warnings and `--deny-warnings` is set |
 | 2 | Tacit could not do its job, for example because the API key is missing or a model call failed |
 
-This GitHub Actions job checks the code a pull request changes. It needs a repository secret named
-`TYPESAFE_API_KEY`.
+### GitHub Actions
+
+1. Add your TypeSafe API key as a repository secret named `TYPESAFE_API_KEY`: **Settings** →
+   **Secrets and variables** → **Actions** → **New repository secret**.
+2. Add this workflow as `.github/workflows/tacit.yml`. It checks the code each pull request
+   changes:
 
 ```yaml
 on: pull_request
@@ -78,13 +107,18 @@ jobs:
           TYPESAFE_API_KEY: ${{ secrets.TYPESAFE_API_KEY }}
 ```
 
-The action runs on Linux and macOS, and installs the Tacit version it is tagged with. `args` takes
-anything the command line does. Set `working-directory` if `tacit.json` is not at the root.
+The action runs on Linux and macOS runners, and installs the Tacit version it is tagged with: to
+update Tacit, change `@v0.1.1`. `args` takes anything the command line does. Set
+`working-directory` if `tacit.json` is not at the root of the repository.
 
 GitHub does not give secrets to pull requests from forks, so the job fails with exit code 2 there.
 
-In Azure Pipelines, add these steps to a pipeline that runs on pull requests, with a secret variable
-named `TYPESAFE_API_KEY`:
+### Azure Pipelines
+
+1. Add your TypeSafe API key as a pipeline variable named `TYPESAFE_API_KEY`: edit the pipeline,
+   choose **Variables**, and tick **Keep this value secret**.
+2. Add these steps to the pipeline that runs for pull requests. With Azure Repos, that is the
+   pipeline in the target branch's **Build validation** policy.
 
 ```yaml
 steps:
@@ -96,8 +130,10 @@ steps:
       tacit --changed "origin/${SYSTEM_PULLREQUEST_TARGETBRANCH#refs/heads/}" --deny-warnings
     displayName: Tacit
     env:
-      TYPESAFE_API_KEY: $(TYPESAFE_API_KEY)
+      TYPESAFE_API_KEY: $(TYPESAFE_API_KEY) # secret variables must be passed in by name
 ```
+
+The agent needs Linux or macOS. To update Tacit, change `v0.1.1`.
 
 ## Rules
 
