@@ -50,7 +50,9 @@ jobs:
       - uses: actions/download-artifact@v8
         with:
           merge-multiple: true
-      - run: gh release create "$GITHUB_REF_NAME" tacit-*.tar.gz --verify-tag --generate-notes
+      # install.sh checks its download against this.
+      - run: sha256sum tacit-*.tar.gz > checksums.txt
+      - run: gh release create "$GITHUB_REF_NAME" tacit-*.tar.gz checksums.txt --verify-tag --generate-notes
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}

@@ -1,0 +1,33 @@
+name: Tacit
+description: Lint rules for the judgment calls your linter can't make
+
+inputs:
+  args:
+    description: Arguments for tacit, separated by spaces, such as "--changed origin/main --deny-warnings"
+    default: ''
+  working-directory:
+    description: The directory that holds tacit.json
+    default: .
+
+runs:
+  using: composite
+  steps:
+    - name: Install Tacit
+      shell: bash
+      env:
+        ACTION_PATH: ${{ github.action_path }}
+        TACIT_INSTALL_DIR: ${{ runner.temp }}/tacit-bin
+      # The version this ref of the action belongs to, so pinning one pins both.
+      run: |
+        version="$(sed -n 's/^version = "\(.*\)"$/\1/p' "$ACTION_PATH/Cargo.toml")"
+        sh "$ACTION_PATH/install.sh" "$version"
+    - name: Run Tacit
+      shell: bash
+      working-directory: ${{ inputs.working-directory }}
+      # Through the environment, so that the arguments are never run as shell code.
+      env:
+        TACIT: ${{ runner.temp }}/tacit-bin/tacit
+        TACIT_ARGS: ${{ inputs.args }}
+      run: |
+        set -f # globs are for tacit, not the shell
+        "$TACIT" $TACIT_ARGS

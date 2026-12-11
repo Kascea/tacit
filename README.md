@@ -15,13 +15,16 @@ that score high enough. The answers are judgments, not proofs, so findings are w
 
 ## Install
 
-Tacit is a single binary. Download it from the
-[latest release](https://github.com/Kascea/tacit/releases/latest); Rust is not needed:
+Tacit is a single binary; Rust is not needed:
 
 ```sh
-curl -fsSL https://github.com/Kascea/tacit/releases/latest/download/tacit-macos-arm64.tar.gz | tar -xz
-sudo mv tacit /usr/local/bin/             # or any other directory on your PATH
+curl -fsSL https://raw.githubusercontent.com/Kascea/tacit/main/install.sh | sh
 ```
+
+[install.sh](install.sh) downloads the latest release, verifies its checksum and installs it to
+`/usr/local/bin`, with `sudo` if needed. Set `TACIT_INSTALL_DIR` on the `sh` command to use another
+directory. Add `-s -- v0.1.1` after `sh` to install that version. You can also download a binary
+yourself from the [releases](https://github.com/Kascea/tacit/releases).
 
 There are builds for `macos-arm64` (Apple silicon), `macos-x64` (Intel), `linux-x64` and
 `linux-arm64`. The Linux ones need glibc 2.35 or newer, such as Ubuntu 22.04.
@@ -55,8 +58,8 @@ The exit code decides whether the build passes:
 | 1 | A rule with `severity: error` reported something, or there were warnings and `--deny-warnings` is set |
 | 2 | Tacit could not do its job, for example because the API key is missing or a model call failed |
 
-This GitHub Actions job downloads the binary and runs it on the code a pull request changes. It
-needs a repository secret named `TYPESAFE_API_KEY`.
+This GitHub Actions job checks the code a pull request changes. It needs a repository secret named
+`TYPESAFE_API_KEY`.
 
 ```yaml
 on: pull_request
@@ -68,16 +71,33 @@ jobs:
       - uses: actions/checkout@v7
         with:
           fetch-depth: 0 # --changed needs the history
-      - name: Install Tacit
-        run: |
-          curl -fsSL https://github.com/Kascea/tacit/releases/download/v0.1.0/tacit-linux-x64.tar.gz | tar -xz
-          sudo mv tacit /usr/local/bin/
-      - run: tacit --changed "origin/$GITHUB_BASE_REF" --deny-warnings
+      - uses: Kascea/tacit@v0.1.1
+        with:
+          args: --changed origin/${{ github.base_ref }} --deny-warnings
         env:
           TYPESAFE_API_KEY: ${{ secrets.TYPESAFE_API_KEY }}
 ```
 
+The action runs on Linux and macOS, and installs the Tacit version it is tagged with. `args` takes
+anything the command line does. Set `working-directory` if `tacit.json` is not at the root.
+
 GitHub does not give secrets to pull requests from forks, so the job fails with exit code 2 there.
+
+In Azure Pipelines, add these steps to a pipeline that runs on pull requests, with a secret variable
+named `TYPESAFE_API_KEY`:
+
+```yaml
+steps:
+  - checkout: self
+    fetchDepth: 0 # --changed needs the history
+  - bash: |
+      set -eo pipefail
+      curl -fsSL https://raw.githubusercontent.com/Kascea/tacit/main/install.sh | sh -s -- v0.1.1
+      tacit --changed "origin/${SYSTEM_PULLREQUEST_TARGETBRANCH#refs/heads/}" --deny-warnings
+    displayName: Tacit
+    env:
+      TYPESAFE_API_KEY: $(TYPESAFE_API_KEY)
+```
 
 ## Rules
 
