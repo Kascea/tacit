@@ -1,8 +1,0 @@
-id: log-level-too-severe
-question: 'Does `match` log an ordinary event, such as a record not being found, as an error or a critical failure?'
-message: 'An ordinary event may be logged as a serious failure'
-languages: [csharp]
-match: { kind: invocation_expression, regex: '^\w+\.Log(Trace|Debug|Information|Warning|Error|Critical)\(' }
-examples:
-  - { file: ../../src/OrdersApi/Controllers/CustomersController.cs, in: Get, expect: report }
-  - { file: ../../src/OrdersApi/Services/PaymentService.cs, in: RefundAsync, expect: pass }

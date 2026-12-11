@@ -1,5 +1,0 @@
-{
-  "provider": "typesafe",
-  "model": "jev-1.13.0",
-  "budget": { "maxCandidates": 300, "maxCostUsd": 0.05 }
-}

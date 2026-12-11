@@ -1,8 +1,0 @@
-id: names-say-what-they-do
-question: 'Does the method in `code` have an important side effect that its name does not mention?'
-message: 'This method may do more than its name says'
-languages: [csharp]
-files: ['**/Services/**']
-examples:
-  - { file: ../../src/OrdersApi/Services/CustomerService.cs, in: GetCustomerAsync, expect: report }
-  - { file: ../../src/OrdersApi/Services/CustomerService.cs, in: RenameCustomerAsync, expect: pass }

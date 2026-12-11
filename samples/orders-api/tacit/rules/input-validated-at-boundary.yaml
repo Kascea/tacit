@@ -1,8 +1,0 @@
-id: input-validated-at-boundary
-question: 'Does `code` build a file path, query or command from a request value without checking that value first?'
-message: 'This input may be used before it is checked'
-languages: [csharp]
-files: ['**/Controllers/*Controller.cs']
-examples:
-  - { file: ../../src/OrdersApi/Controllers/ImportsController.cs, in: Download, expect: report }
-  - { file: ../../src/OrdersApi/Controllers/ImportsController.cs, in: Delete, expect: pass }

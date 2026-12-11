@@ -1,9 +1,0 @@
-id: timeouts-on-outgoing-calls
-question: '`HttpClient` calls time out after 10 seconds in this project, but sockets and streams wait forever unless they are given a cancellation token. Can the call in `match` wait forever?'
-message: 'This call may wait forever'
-languages: [csharp]
-files: ['**/Infrastructure/**']
-match: { kind: await_expression, regex: '\.(Connect|Read|Send|Get|Post|Put)\w*Async\(' }
-examples:
-  - { file: ../../src/OrdersApi/Infrastructure/WarehouseClient.cs, in: ReserveAsync, expect: report }
-  - { file: ../../src/OrdersApi/Infrastructure/WarehouseClient.cs, in: ReleaseAsync, expect: pass }

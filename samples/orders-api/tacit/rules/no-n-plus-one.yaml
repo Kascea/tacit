@@ -1,9 +1,0 @@
-id: no-n-plus-one
-question: 'Does the body of the loop in `match` make a separate database or network request for each item?'
-message: 'This loop may make one call per item'
-languages: [csharp]
-files: ['**/Services/**']
-match: { kind: foreach_statement }
-examples:
-  - { file: ../../src/OrdersApi/Services/OrderService.cs, in: GetSummariesAsync, expect: report }
-  - { file: ../../src/OrdersApi/Services/OrderService.cs, in: GetOpenSummariesAsync, expect: pass }

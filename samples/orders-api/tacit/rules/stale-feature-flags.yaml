@@ -1,9 +1,0 @@
-id: stale-feature-flags
-question: 'Does `code` suggest that the feature flag in `match` is already on for everyone?'
-message: 'This flag may be fully rolled out, leaving dead code behind'
-languages: [csharp]
-match: { kind: invocation_expression, regex: '^\w+\.IsEnabled\(' }
-report: 0.7
-examples:
-  - { file: ../../src/OrdersApi/Services/PricingService.cs, in: DiscountFor, expect: report }
-  - { file: ../../src/OrdersApi/Services/PricingService.cs, in: RefundBatchSize, expect: pass }

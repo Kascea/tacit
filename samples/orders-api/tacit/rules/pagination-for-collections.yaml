@@ -1,8 +1,0 @@
-id: pagination-for-collections
-question: 'Does the endpoint in `code` return a list without passing on any page size or limit?'
-message: 'This endpoint may return an unlimited number of items'
-languages: [csharp]
-files: ['**/Controllers/*Controller.cs']
-examples:
-  - { file: ../../src/OrdersApi/Controllers/CustomersController.cs, in: List, expect: report }
-  - { file: ../../src/OrdersApi/Controllers/OrdersController.cs, in: List, expect: pass }
