@@ -143,6 +143,7 @@ mod tests {
             col: 1,
         };
         changed.touches(&Candidate {
+            first_line: lines.0,
             rule: "r".into(),
             file: file.into(),
             name: None,

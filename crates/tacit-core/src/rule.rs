@@ -28,7 +28,7 @@ pub(crate) const FIELDS: &[&str] = &[
     "examples",
 ];
 
-pub(crate) const CHECKS: &[&str] = &["function", "commented-function", "file", "match"];
+pub(crate) const CHECKS: &[&str] = &["file", "function", "match"];
 
 const NEEDS_ID_AND_QUESTION: &str = "\
 every rule needs `id` and `question`, for example:
@@ -45,13 +45,12 @@ pub enum Severity {
 /// The piece of code the question is asked about.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub enum Check {
-    /// Each function or method, in every language Tacit can parse.
+    /// Each text file as a whole, whatever it contains.
     #[default]
-    Function,
-    /// Each function or method that has a comment or docstring.
-    CommentedFunction,
-    /// Each file as a whole, whatever it contains.
     File,
+    /// Each function or method, with the comment above it, in the languages
+    /// where Tacit can find functions.
+    Function,
     /// Only the code that `match` finds.
     Match,
 }
@@ -201,12 +200,11 @@ pub(crate) fn parse(
 
     let check = match fields.value("check") {
         Some(node) => match c.choice("check", node, CHECKS) {
-            Some("commented-function") => Check::CommentedFunction,
-            Some("file") => Check::File,
+            Some("function") => Check::Function,
             Some("match") => Check::Match,
-            _ => Check::Function,
+            _ => Check::File,
         },
-        None => Check::Function,
+        None => Check::File,
     };
     let severity = match fields.value("severity") {
         Some(node) => match c.choice("severity", node, &["warning", "error"]) {
@@ -253,28 +251,20 @@ pub(crate) fn parse(
                 c.report(node, "`check: match` needs `match`", Some(help.into()));
             }
         }
-        Check::File if fields.value("files").is_none() && fields.value("languages").is_none() => {
-            let help = "otherwise every file in the project would be sent to the model; \
-                        for example: files: ['db/**/*.sql']";
-            if let Some(node) = check_node {
-                c.report(
-                    node,
-                    "`check: file` needs `files` or `languages`",
-                    Some(help.into()),
-                );
-            }
-        }
-        Check::Function | Check::CommentedFunction => {
+        Check::Function => {
             if let (Some(languages), Some(node)) = (&languages, fields.value("languages")) {
                 let Value::Seq(items) = &node.value else {
                     unreachable!()
                 };
                 for (language, item) in languages.iter().zip(items) {
                     if !has_functions(*language) {
-                        let help = "add `check: file` to ask about whole files instead";
+                        let help = "remove `check: function` to ask about whole files instead";
                         c.report(
                             item,
-                            format!("Tacit cannot find functions in {}", name_of(*language)),
+                            format!(
+                                "Tacit cannot find functions in {}",
+                                language_name(*language)
+                            ),
                             Some(help.into()),
                         );
                     }
@@ -366,7 +356,7 @@ fn languages(c: &mut Checker, node: &Node) -> Option<Vec<SupportLang>> {
             Err(_) => {
                 let names: Vec<&str> = SupportLang::all_langs()
                     .iter()
-                    .map(|language| name_of(*language))
+                    .map(|language| language_name(*language))
                     .collect();
                 let aliases: Vec<&str> = SupportLang::all_langs()
                     .iter()
@@ -375,7 +365,7 @@ fn languages(c: &mut Checker, node: &Node) -> Option<Vec<SupportLang>> {
                 let hint = closest(&name, &aliases)
                     .and_then(|alias| SupportLang::from_str(alias).ok())
                     .map_or(String::new(), |language| {
-                        format!("did you mean `{}`? ", name_of(language))
+                        format!("did you mean `{}`? ", language_name(language))
                     });
                 c.report(
                     item,
@@ -389,7 +379,7 @@ fn languages(c: &mut Checker, node: &Node) -> Option<Vec<SupportLang>> {
 }
 
 /// The name to show for a language: its own name if accepted, else its first alias.
-fn name_of(language: SupportLang) -> &'static str {
+pub(crate) fn language_name(language: SupportLang) -> &'static str {
     let aliases = language.aliases();
     let own = format!("{language:?}").to_lowercase();
     aliases
@@ -449,7 +439,10 @@ fn matchers(
                 }
                 c.report(
                     node,
-                    format!("`match` does not work for {}: {why}", name_of(language)),
+                    format!(
+                        "`match` does not work for {}: {why}",
+                        language_name(language)
+                    ),
                     None,
                 );
             }
@@ -534,17 +527,27 @@ mod tests {
     const RULE: &str = "id: stale-name\nquestion: Q?\n";
 
     #[test]
-    fn a_question_is_enough_for_a_rule_in_every_language() {
+    fn a_question_is_enough_for_a_rule_about_every_file() {
         let rule = Rule::parse(RULE).unwrap();
+        assert_eq!(rule.check, Check::File);
         assert_eq!(rule.severity, Severity::Warning);
         assert_eq!((rule.report, rule.escalate), (0.85, 0.6));
         for (file, language) in [
-            ("a.py", SupportLang::Python),
-            ("a.cs", SupportLang::CSharp),
-            ("a.go", SupportLang::Go),
+            ("a.py", Some(SupportLang::Python)),
+            ("a.cs", Some(SupportLang::CSharp)),
+            ("a.json", Some(SupportLang::Json)),
+            ("README.md", Some(SupportLang::Markdown)),
+            ("a.sql", None),
+            ("Dockerfile", None),
         ] {
-            assert!(rule.applies_to(file, Some(language)), "{file}");
+            assert!(rule.applies_to(file, language), "{file}");
         }
+    }
+
+    #[test]
+    fn function_rules_need_a_language_with_functions() {
+        let rule = Rule::parse(&format!("{RULE}check: function\n")).unwrap();
+        assert!(rule.applies_to("a.go", Some(SupportLang::Go)));
         assert!(!rule.applies_to("a.json", Some(SupportLang::Json)));
         assert!(!rule.applies_to("a.sql", None));
     }
@@ -578,8 +581,7 @@ mod tests {
         for (why, extra) in [
             ("match without languages", "match: { kind: if_statement }"),
             ("check: match without match", "check: match"),
-            ("every file in the project", "check: file"),
-            ("no functions in JSON", "languages: [json]"),
+            ("no functions in JSON", "check: function\nlanguages: [json]"),
             (
                 "kind from another grammar",
                 "languages: [python]\nmatch: { kind: function_item }",
@@ -597,8 +599,8 @@ mod tests {
 
     #[test]
     fn names_languages_as_written() {
-        assert_eq!(name_of(SupportLang::CSharp), "csharp");
-        assert_eq!(name_of(SupportLang::TypeScript), "typescript");
-        assert_eq!(name_of(SupportLang::Python), "python");
+        assert_eq!(language_name(SupportLang::CSharp), "csharp");
+        assert_eq!(language_name(SupportLang::TypeScript), "typescript");
+        assert_eq!(language_name(SupportLang::Python), "python");
     }
 }

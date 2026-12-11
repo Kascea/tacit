@@ -15,24 +15,16 @@
       "type": "string",
       "minLength": 1
     },
-    "budget": {
-      "description": "Limits for one run. Top-level tacit.yaml only.",
-      "type": "object",
-      "additionalProperties": false,
-      "properties": {
-        "maxCandidates": {
-          "description": "Ask about at most this many pieces of code.",
-          "type": "integer",
-          "minimum": 0,
-          "default": 200
-        },
-        "maxCostUsd": {
-          "description": "Spend at most this much on model calls.",
-          "type": "number",
-          "minimum": 0,
-          "default": 0.5
-        }
-      }
+    "maxCostUsd": {
+      "description": "Stop asking the model before a run would cost more than this many US dollars. Every run shows what it cost. Top-level tacit.yaml only.",
+      "type": "number",
+      "minimum": 0,
+      "default": 0.5
+    },
+    "longContext": {
+      "description": "Allow requests of up to 262k tokens instead of 64k, at the same price per token, so larger files can be checked. Jev is slower and may be less accurate on very long input. Top-level tacit.yaml only.",
+      "type": "boolean",
+      "default": false
     },
     "privacy": {
       "description": "Top-level tacit.yaml only.",
@@ -74,17 +66,16 @@
           "minLength": 1
         },
         "question": {
-          "description": "Asked about each piece of code; \"yes\" means there is a problem. It can refer to `code`, `comment` and `match`.",
+          "description": "Asked about each file or piece of code; \"yes\" means there is a problem. It can refer to `code`, `file`, `language` and `match`.",
           "type": "string",
           "minLength": 1
         },
         "check": {
           "description": "What to ask about.",
-          "default": "function",
+          "default": "file",
           "oneOf": [
-            { "const": "function", "description": "Each function or method." },
-            { "const": "commented-function", "description": "Each function or method that has a comment or docstring." },
-            { "const": "file", "description": "Each whole file. Needs `files` or `languages`." },
+            { "const": "file", "description": "Each whole text file, of any kind: code, Markdown, configuration." },
+            { "const": "function", "description": "Each function or method, with the comment above it." },
             { "const": "match", "description": "Only the code that `match` finds." }
           ]
         },

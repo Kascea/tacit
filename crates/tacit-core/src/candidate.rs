@@ -26,6 +26,8 @@ pub struct Candidate {
     pub range: Range,
     /// First and last line that count as "this code changed" for `--changed`.
     pub lines: (usize, usize),
+    /// The line `state.code` starts on, to number its lines.
+    pub first_line: usize,
     /// Exactly what is sent to the model.
     pub state: Value,
 }

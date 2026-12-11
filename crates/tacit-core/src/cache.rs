@@ -1,5 +1,6 @@
 //! One small JSON file per judgment, so CI can cache the directory.
 
+use std::collections::BTreeMap;
 use std::io::{ErrorKind, Write};
 use std::path::{Path, PathBuf};
 
@@ -8,13 +9,43 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 
+use crate::provider::Answer;
+
 /// The raw model output. Thresholds are applied later, so changing them does
 /// not need a new call.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Judgment {
     pub model: String,
     pub question: String,
-    pub probability: f64,
+    /// The answer to a yes/no question.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub probability: Option<f64>,
+    /// The answer to a choice: a probability for each option.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub choice: Option<BTreeMap<String, f64>>,
+}
+
+impl Judgment {
+    pub fn new(model: &str, question: &str, answer: &Answer) -> Self {
+        let (probability, choice) = match answer {
+            Answer::Noul(probability) => (Some(*probability), None),
+            Answer::Choice(choice) => (None, Some(choice.clone())),
+        };
+        Self {
+            model: model.to_string(),
+            question: question.to_string(),
+            probability,
+            choice,
+        }
+    }
+
+    pub fn answer(&self) -> Option<Answer> {
+        match (&self.probability, &self.choice) {
+            (Some(probability), _) => Some(Answer::Noul(*probability)),
+            (_, Some(choice)) => Some(Answer::Choice(choice.clone())),
+            _ => None,
+        }
+    }
 }
 
 pub struct Cache {
@@ -86,12 +117,21 @@ mod tests {
         let cache = Cache::new(dir.path().join("judgments"));
         let key = key("m", "q", &json!("s"));
         assert_eq!(cache.get(&key).unwrap(), None);
-        let judgment = Judgment {
-            model: "m".into(),
-            question: "q".into(),
-            probability: 0.91,
-        };
+        let judgment = Judgment::new("m", "q", &Answer::Noul(0.91));
         cache.put(&key, &judgment).unwrap();
         assert_eq!(cache.get(&key).unwrap(), Some(judgment));
+
+        let lines = BTreeMap::from([("L1".to_string(), 0.8), ("L2".to_string(), 0.2)]);
+        let judgment = Judgment::new("m", "q", &Answer::Choice(lines.clone()));
+        cache.put(&key, &judgment).unwrap();
+        let read = cache.get(&key).unwrap().unwrap();
+        assert_eq!(read.answer(), Some(Answer::Choice(lines)));
+    }
+
+    #[test]
+    fn reads_entries_written_before_choices() {
+        let old = r#"{ "model": "m", "question": "q", "probability": 0.4 }"#;
+        let judgment: Judgment = serde_json::from_str(old).unwrap();
+        assert_eq!(judgment.answer(), Some(Answer::Noul(0.4)));
     }
 }

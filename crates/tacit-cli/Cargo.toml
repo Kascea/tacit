@@ -11,6 +11,8 @@ path = "src/main.rs"
 
 [dependencies]
 anyhow.workspace = true
+ast-grep-core.workspace = true
+ast-grep-language.workspace = true
 clap.workspace = true
 miette.workspace = true
 tacit-core.workspace = true

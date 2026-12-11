@@ -52,13 +52,17 @@ struct Args {
     #[arg(long)]
     quiet: bool,
 
+    /// List every file that was not asked about, and why
+    #[arg(long)]
+    coverage: bool,
+
     /// Show nothing; only set the exit code
     #[arg(long)]
     silent: bool,
 
     /// Spend at most this much on model calls
     #[arg(long, value_name = "USD", global = true)]
-    budget_usd: Option<f64>,
+    max_cost_usd: Option<f64>,
 
     /// Use another provider than the config
     #[arg(long, value_enum, global = true)]
@@ -146,7 +150,11 @@ fn run(args: &Args) -> Result<ExitCode> {
     let provider = if args.replay || candidates.is_empty() {
         None
     } else {
-        Some(tacit_providers::from_env(config.provider, &config.model)?)
+        Some(tacit_providers::from_env(
+            config.provider,
+            &config.model,
+            config.long_context,
+        )?)
     };
     let report = judge(
         &rules,
@@ -154,7 +162,7 @@ fn run(args: &Args) -> Result<ExitCode> {
         &config.model,
         &Cache::new(root.join(&config.cache)),
         provider.as_deref(),
-        &config.budget,
+        config.max_cost_usd,
     )?;
 
     for error in &report.errors {
@@ -166,6 +174,8 @@ fn run(args: &Args) -> Result<ExitCode> {
             rules: rules.len(),
             model: &config.model,
             elapsed: started.elapsed(),
+            skipped: &found.skipped,
+            coverage: args.coverage,
         };
         print!("{}", output::render(&report, &summary, &root, args.quiet)?);
     }
@@ -194,8 +204,8 @@ fn apply_options(config: &mut Config, args: &Args) -> Result<()> {
     if let Some(model) = &args.model {
         config.model = model.clone();
     }
-    if let Some(budget) = args.budget_usd {
-        config.budget.max_cost_usd = budget;
+    if let Some(cost) = args.max_cost_usd {
+        config.max_cost_usd = cost;
     }
     config.validate()
 }

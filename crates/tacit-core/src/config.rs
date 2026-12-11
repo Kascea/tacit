@@ -18,7 +18,14 @@ pub enum ProviderKind {
 pub(crate) const PROVIDERS: &[&str] = &["typesafe", "foundry", "laya"];
 
 /// Settings only the top-level tacit.yaml may have. `rules` is allowed in every one.
-pub(crate) const SETTINGS: &[&str] = &["provider", "model", "budget", "privacy", "cache"];
+pub(crate) const SETTINGS: &[&str] = &[
+    "provider",
+    "model",
+    "maxCostUsd",
+    "longContext",
+    "privacy",
+    "cache",
+];
 
 pub(crate) const MINIMAL_EXAMPLE: &str = "\
 provider: typesafe
@@ -27,29 +34,19 @@ rules:
   - id: swallowed-errors
     question: Does `code` catch an error and then ignore it?";
 
+pub const DEFAULT_MAX_COST_USD: f64 = 0.50;
+
 #[derive(Debug, Clone)]
 pub struct Config {
     pub provider: ProviderKind,
     pub model: String,
-    pub budget: Budget,
+    /// Stop asking before a run would cost more than this.
+    pub max_cost_usd: f64,
+    /// Allow requests up to 262k tokens instead of 64k, for large files.
+    pub long_context: bool,
     pub privacy: Privacy,
     /// Relative to the project root.
     pub cache: PathBuf,
-}
-
-#[derive(Debug, Clone)]
-pub struct Budget {
-    pub max_candidates: usize,
-    pub max_cost_usd: f64,
-}
-
-impl Default for Budget {
-    fn default() -> Self {
-        Self {
-            max_candidates: 200,
-            max_cost_usd: 0.50,
-        }
-    }
 }
 
 #[derive(Debug, Clone, Default)]
@@ -64,8 +61,8 @@ impl Config {
         if let Err(why) = check_model(&self.model) {
             bail!("--model: {why}");
         }
-        if self.budget.max_cost_usd < 0.0 {
-            bail!("--budget-usd must be zero or more");
+        if self.max_cost_usd < 0.0 {
+            bail!("--max-cost-usd must be zero or more");
         }
         Ok(())
     }
@@ -132,19 +129,17 @@ pub(crate) fn parse(c: &mut Checker, fields: &Fields, file: &Node) -> Option<Con
         }
     });
 
-    let mut budget = Budget::default();
-    if let Some(node) = fields.value("budget") {
-        let known = ["maxCandidates", "maxCostUsd"];
-        if let Some(entries) = c.fields(node, "`budget`", &known, &|_| None) {
-            if let Some(node) = entries.value("maxCandidates") {
-                budget.max_candidates = c.whole_number("maxCandidates", node).unwrap_or(0);
-            }
-            if let Some(node) = entries.value("maxCostUsd") {
-                let cost = c.number("maxCostUsd", node, 0.0, f64::INFINITY);
-                budget.max_cost_usd = cost.unwrap_or(0.0);
-            }
-        }
-    }
+    let max_cost_usd = match fields.value("maxCostUsd") {
+        Some(node) => c
+            .number("maxCostUsd", node, 0.0, f64::INFINITY)
+            .unwrap_or(0.0),
+        None => DEFAULT_MAX_COST_USD,
+    };
+
+    let long_context = match fields.value("longContext") {
+        Some(node) => c.boolean("longContext", node).unwrap_or(false),
+        None => false,
+    };
 
     let mut privacy = Privacy::default();
     if let Some(node) = fields.value("privacy") {
@@ -192,7 +187,8 @@ pub(crate) fn parse(c: &mut Checker, fields: &Fields, file: &Node) -> Option<Con
     Some(Config {
         provider: provider?,
         model: model?,
-        budget,
+        max_cost_usd,
+        long_context,
         privacy,
         cache: cache?,
     })

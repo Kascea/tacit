@@ -2,13 +2,13 @@
 # Settings, then the rules. Paths are relative to this folder.
 provider: typesafe
 model: jev-1.13.0 # always pinned, never "latest"
-budget: { maxCandidates: 200, maxCostUsd: 0.50 }
+maxCostUsd: 0.50 # stop before a run would cost more
 
 rules:
   - id: comment-matches-code
-    question: Does `comment` claim something that is not true of `code`?
-    check: commented-function
-    message: The comment on this function may not match what it does
+    question: Is any comment in `code` wrong about what the code next to it does?
+    message: This comment may not match what the code does
+    report: 0.7
     examples:
       - { file: tacit/examples/stale-comment.ts, expect: report }
       - { file: tacit/examples/stale-comment.py, expect: report }

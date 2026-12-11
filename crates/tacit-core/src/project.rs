@@ -193,6 +193,11 @@ impl Loader<'_> {
             false => vec!["rules"],
         };
         let elsewhere = |name: &str| {
+            if name == "budget" {
+                return Some(
+                    "`budget` was replaced by `maxCostUsd`, such as `maxCostUsd: 0.50`".into(),
+                );
+            }
             (!top && SETTINGS.contains(&name)).then(|| {
                 format!("`{name}` can only be set in the top-level tacit.yaml; this one only has rules for its folder")
             })

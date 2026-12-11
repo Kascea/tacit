@@ -11,14 +11,27 @@ use ignore::WalkBuilder;
 use serde_json::json;
 
 use crate::candidate::{Candidate, Position, Range};
-use crate::function::{SyntaxNode, comment_of, is_function};
-use crate::rule::{Check, Rule};
+use crate::function::{SyntaxNode, is_function, start_with_comment};
+use crate::rule::{Check, Rule, language_name};
+
+/// Why a file was not asked about.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Skipped {
+    /// No rule's `check`, `files` or `languages` covers it.
+    NoRule,
+    /// Not UTF-8 text, such as an image or a compiled file.
+    NotText,
+    /// Listed in `privacy.exclude`.
+    Excluded,
+}
 
 #[derive(Default)]
 pub struct Found {
     pub candidates: Vec<Candidate>,
     /// Files at least one rule applies to.
     pub files_scanned: usize,
+    /// Files no question was asked about, and why.
+    pub skipped: Vec<(String, Skipped)>,
 }
 
 /// Walk `paths` (honoring .gitignore) and collect what every rule asks about.
@@ -30,6 +43,7 @@ pub fn find_candidates(
     excluded: &GlobSet,
     other_projects: &[PathBuf],
 ) -> Result<Found> {
+    let mut found = Found::default();
     let mut files = BTreeMap::new();
     for path in paths {
         // Resolving symlinks here keeps the privacy globs meaningful.
@@ -47,30 +61,41 @@ pub fn find_candidates(
                 continue;
             }
             let file = relative_to_root(root, entry.path())?;
-            if !excluded.is_match(&file) {
+            // Tacit's own settings describe the problems it looks for.
+            if entry.file_name() == crate::project::FILE_NAME {
+                continue;
+            }
+            if excluded.is_match(&file) {
+                found.skipped.push((file, Skipped::Excluded));
+            } else {
                 files.insert(file, SupportLang::from_path(entry.path()));
             }
         }
     }
 
-    let mut found = Found::default();
     for (file, language) in files {
         let rules: Vec<&Rule> = rules
             .iter()
             .filter(|rule| rule.applies_to(&file, language))
             .collect();
         if rules.is_empty() {
+            found.skipped.push((file, Skipped::NoRule));
             continue;
         }
         let bytes =
             std::fs::read(root.join(&file)).with_context(|| format!("cannot read {file}"))?;
         // Not text we can send (for example UTF-16 or a binary file).
-        let Ok(source) = String::from_utf8(bytes) else {
-            continue;
+        let source = match String::from_utf8(bytes) {
+            Ok(source) if !source.contains('\0') => source,
+            _ => {
+                found.skipped.push((file, Skipped::NotText));
+                continue;
+            }
         };
         found.files_scanned += 1;
         find_in_file(&file, language, &source, &rules, &mut found.candidates);
     }
+    found.skipped.sort();
     Ok(found)
 }
 
@@ -81,7 +106,13 @@ fn find_in_file(
     rules: &[&Rule],
     candidates: &mut Vec<Candidate>,
 ) {
-    let tree = language.map(|language| (language, language.ast_grep(source)));
+    let needs_tree = rules.iter().any(|rule| {
+        rule.check != Check::File || language.is_some_and(|l| rule.matcher(l).is_some())
+    });
+    let tree = language
+        .filter(|_| needs_tree)
+        .map(|language| (language, language.ast_grep(source)));
+    let first = candidates.len();
     for rule in rules {
         let matcher = tree
             .as_ref()
@@ -95,7 +126,15 @@ fn find_in_file(
         } else if let Some((_, tree)) = &tree {
             let root = tree.root();
             let functions = root.dfs().filter(is_function);
-            candidates.extend(functions.filter_map(|node| one_function(rule, file, source, &node)));
+            candidates.extend(functions.map(|node| one_function(rule, file, source, &node)));
+        }
+    }
+    // Where the code is, as a person reviewing it would see. Left out when
+    // unknown, since an empty field can read as a signal.
+    for candidate in &mut candidates[first..] {
+        candidate.state["file"] = file.into();
+        if let Some(language) = language {
+            candidate.state["language"] = language_name(language).into();
         }
     }
 }
@@ -110,35 +149,31 @@ fn whole_file(rule: &Rule, file: &str, source: &str) -> Option<Candidate> {
         file: file.to_string(),
         name: None,
         range: first_line(start, source),
-        lines: (1, source.lines().count()),
+        lines: (1, source.lines().count().max(1)),
+        first_line: 1,
         state: json!({ "code": source }),
     })
 }
 
-fn one_function(rule: &Rule, file: &str, source: &str, node: &SyntaxNode) -> Option<Candidate> {
-    let comment = comment_of(node, source);
-    if rule.check == Check::CommentedFunction && comment.is_none() {
-        return None;
-    }
-    let mut candidate = Candidate {
+/// A function, with the comment directly above it.
+fn one_function(rule: &Rule, file: &str, source: &str, node: &SyntaxNode) -> Candidate {
+    let (start, first_line) = start_with_comment(node, source);
+    Candidate {
         rule: rule.id.clone(),
         file: file.to_string(),
         name: name_of(node),
         range: highlight(node),
-        lines: (node.start_pos().line() + 1, node.end_pos().line() + 1),
-        state: json!({ "code": node.text() }),
-    };
-    if let Some(comment) = comment {
-        candidate.state["comment"] = comment.text.into();
-        candidate.lines.0 = comment.first_line;
+        lines: (first_line, node.end_pos().line() + 1),
+        first_line,
+        state: json!({ "code": &source[start..node.range().end] }),
     }
-    Some(candidate)
 }
 
-/// A `match` picks the spot; `check` says how much around it to send. `None`
-/// when the match is not inside what `check` asks for.
 fn around_match(rule: &Rule, file: &str, source: &str, matched: &SyntaxNode) -> Option<Candidate> {
     let lines = (matched.start_pos().line() + 1, matched.end_pos().line() + 1);
+    let function = std::iter::once(matched.clone())
+        .chain(matched.ancestors())
+        .find(is_function);
     let mut candidate = match rule.check {
         Check::Match => Candidate {
             rule: rule.id.clone(),
@@ -146,15 +181,13 @@ fn around_match(rule: &Rule, file: &str, source: &str, matched: &SyntaxNode) -> 
             name: None,
             range: highlight(matched),
             lines,
+            first_line: lines.0,
             state: json!({ "code": matched.text() }),
         },
         Check::File => whole_file(rule, file, source)?,
-        Check::Function | Check::CommentedFunction => {
-            let function = std::iter::once(matched.clone())
-                .chain(matched.ancestors())
-                .find(is_function)?;
-            let candidate = one_function(rule, file, source, &function)?;
-            if function.range() == matched.range() {
+        Check::Function => {
+            let candidate = one_function(rule, file, source, function.as_ref()?);
+            if function.as_ref()?.range() == matched.range() {
                 return Some(candidate);
             }
             candidate
@@ -165,17 +198,22 @@ fn around_match(rule: &Rule, file: &str, source: &str, matched: &SyntaxNode) -> 
         candidate.range = highlight(matched);
         candidate.lines = lines;
     }
-    // Not only declarations have a name: in C#, `task.Result` is named `Result`.
-    let function = std::iter::once(matched.clone())
-        .chain(matched.ancestors())
-        .find(is_function);
     candidate.name = name_of(function.as_ref().unwrap_or(matched));
     Some(candidate)
 }
 
-/// The form the globs are matched against: relative to the root, with `/`
-/// separators. A file outside the root is an error, because no privacy glob
-/// could cover it.
+/// The lines of the declaration named `name` in `source`, such as a function,
+/// method, field or type, with the comment above it.
+pub fn lines_of(source: &str, language: SupportLang, name: &str) -> Option<(usize, usize)> {
+    let tree = language.ast_grep(source);
+    let node = tree
+        .root()
+        .dfs()
+        .find(|node| node.field("name").is_some_and(|field| field.text() == name))?;
+    let (_, first) = start_with_comment(&node, source);
+    Some((first, node.end_pos().line() + 1))
+}
+
 fn relative_to_root(root: &Path, path: &Path) -> Result<String> {
     let relative = path
         .strip_prefix(root)
@@ -227,7 +265,7 @@ mod tests {
     }
 
     #[test]
-    fn one_rule_finds_commented_functions_in_every_language() {
+    fn a_function_keeps_the_comment_above_it_in_every_language() {
         for (file, source, comment, code) in [
             ("a.sh", "# Doc.\nf() { echo 1; }\n", "# Doc.", "f() {"),
             (
@@ -363,25 +401,26 @@ mod tests {
                 "fn f(",
             ),
         ] {
-            let found = find("check: commented-function", file, source);
+            let found = find("check: function", file, source);
             assert_eq!(found.len(), 1, "{file}");
-            assert_eq!(found[0].state["comment"], comment, "{file}");
             let sent = found[0].state["code"].as_str().unwrap();
-            assert!(sent.starts_with(code), "{file}: {sent}");
+            // A docstring is inside the function; other comments are above it.
+            assert!(sent.contains(comment), "{file}: {sent}");
+            assert!(sent.contains(code), "{file}: {sent}");
+            assert_eq!(found[0].first_line, found[0].lines.0, "{file}");
         }
     }
 
     #[test]
-    fn functions_without_a_comment_are_only_skipped_when_asked() {
+    fn functions_without_a_comment_are_found_too() {
         let source = "x = 1  # not about f\ndef f(): pass\n\n# License\n\ndef g(): pass\n";
         assert_eq!(find("check: function", "a.py", source).len(), 2);
-        assert!(find("check: commented-function", "a.py", source).is_empty());
     }
 
     #[test]
     fn inline_callbacks_are_part_of_the_function_around_them() {
         let source = "const f = () => [1].map((x) => x);\nconst n = 1;\n";
-        let found = find("", "a.ts", source);
+        let found = find("check: function", "a.ts", source);
         assert_eq!(found.len(), 1);
         assert_eq!(found[0].range.start, Position { line: 1, col: 7 });
     }
@@ -395,7 +434,9 @@ mod tests {
         );
         assert_eq!(found.len(), 1);
         assert_eq!(found[0].lines, (1, 3));
-        assert_eq!(found[0].state, json!({ "code": "DROP TABLE a;\n\n-- x\n" }));
+        // No `language`: Tacit cannot parse SQL, and an empty field could mislead.
+        let state = json!({ "code": "DROP TABLE a;\n\n-- x\n", "file": "a.sql" });
+        assert_eq!(found[0].state, state);
     }
 
     #[test]
@@ -407,18 +448,27 @@ mod tests {
         assert_eq!(found[0].lines, (3, 4));
         assert_eq!(found[0].name.as_deref(), Some("f"));
         let state = &found[0].state;
-        assert_eq!(state["comment"], "# Doc.");
         assert_eq!(state["match"], "if a:\n        return 1");
-        assert!(state["code"].as_str().unwrap().starts_with("def f("));
+        assert!(
+            state["code"]
+                .as_str()
+                .unwrap()
+                .starts_with("# Doc.\ndef f(")
+        );
 
         let found = find(&format!("{rule}match"), "a.py", source);
         assert_eq!(found.len(), 2);
-        assert_eq!(found[1].state, json!({ "code": "if f(1):\n    pass" }));
+        let state = json!({ "code": "if f(1):\n    pass", "file": "a.py", "language": "python" });
+        assert_eq!(found[1].state, state);
     }
 
     #[test]
     fn changing_a_comment_counts_as_changing_its_function() {
-        let found = find("", "a.rs", "/// Doc.\n/// More.\nfn f() {\n}\n");
+        let found = find(
+            "check: function",
+            "a.rs",
+            "/// Doc.\n/// More.\nfn f() {\n}\n",
+        );
         assert_eq!(found[0].lines, (1, 4));
         assert_eq!(found[0].range.start, Position { line: 3, col: 4 });
     }
@@ -437,5 +487,62 @@ mod tests {
         let found = find_candidates(&root, &["secret/a.ts".into()], &rules, &globs, &[]).unwrap();
         assert_eq!(found.files_scanned, 0);
         assert!(find_candidates(&root, &["../b.ts".into()], &rules, &globs, &[]).is_err());
+    }
+
+    #[test]
+    fn a_rule_without_check_asks_about_every_text_file() {
+        for (file, source) in [
+            ("README.md", "# Title\n\nSome prose.\n"),
+            ("a.py", "x = 1\n"),
+            ("Dockerfile", "FROM alpine\n"),
+        ] {
+            let found = find("", file, source);
+            assert_eq!(found.len(), 1, "{file}");
+            assert_eq!(found[0].state["code"], source, "{file}");
+            assert_eq!(found[0].first_line, 1);
+        }
+    }
+
+    #[test]
+    fn says_why_files_were_not_asked_about() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().canonicalize().unwrap();
+        std::fs::write(root.join("a.py"), "def f():\n    pass\n").unwrap();
+        std::fs::write(root.join("notes.md"), "text\n").unwrap();
+        std::fs::write(root.join("logo.png"), [0x89, b'P', b'N', b'G', 0, 0xff]).unwrap();
+        std::fs::write(root.join("secret.txt"), "key\n").unwrap();
+        let rules = [
+            Rule::parse("id: a\nquestion: Q?\n").unwrap(),
+            Rule::parse("id: b\nquestion: Q?\ncheck: function\n").unwrap(),
+        ];
+        let mut globs = globset::GlobSetBuilder::new();
+        globs.add(globset::Glob::new("secret.txt").unwrap());
+        let globs = globs.build().unwrap();
+        let found = find_candidates(&root, &[".".into()], &rules, &globs, &[]).unwrap();
+        assert_eq!(
+            found.skipped,
+            [
+                ("logo.png".to_string(), Skipped::NotText),
+                ("secret.txt".to_string(), Skipped::Excluded),
+            ]
+        );
+        // a.py: the file for `a`, its function for `b`; notes.md for `a`.
+        assert_eq!(found.candidates.len(), 3);
+
+        let only_functions = &rules[1..];
+        let found = find_candidates(&root, &[".".into()], only_functions, &globs, &[]).unwrap();
+        assert!(
+            found
+                .skipped
+                .contains(&("notes.md".to_string(), Skipped::NoRule))
+        );
+    }
+
+    #[test]
+    fn finds_the_lines_of_a_named_declaration() {
+        let source = "class A {\n  // Doc.\n  int f() { return 1; }\n  int g;\n}\n";
+        assert_eq!(lines_of(source, SupportLang::CSharp, "f"), Some((2, 3)));
+        assert_eq!(lines_of(source, SupportLang::CSharp, "A"), Some((1, 5)));
+        assert_eq!(lines_of(source, SupportLang::CSharp, "nope"), None);
     }
 }

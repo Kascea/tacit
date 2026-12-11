@@ -2,16 +2,17 @@
 
 Lint rules for the judgment calls your linter can't make.
 
-A rule is a question in a YAML file. This one is complete, and it works in every language Tacit
-can parse:
+A rule is a question in a YAML file. This one is complete, and it works on any text file: code
+in any language, Markdown, config:
 
 ```yaml
 id: swallowed-errors
 question: Does `code` catch an error and then ignore it?
 ```
 
-Tacit asks a decision model the question about every function (or file) and reports the answers
-that score high enough. The answers are judgments, not proofs, so findings are warnings by default.
+Tacit asks a decision model the question about every file and reports the answers that score high
+enough, at the line the model points to. The answers are judgments, not proofs, so findings are
+warnings by default.
 
 ## Install
 
@@ -65,11 +66,30 @@ tacit                                     # check everything
 tacit src                                 # check a directory
 tacit --changed origin/main               # only code changed since a git ref
 tacit --replay                            # cached judgments only, no API key
+tacit --coverage                          # also list every file that was not asked about, and why
 tacit eval                                # check the rules against their labeled examples
 ```
 
-A run sends the matched code to the configured provider. List files that must never be sent under
-`privacy.exclude` in `tacit.yaml`.
+A run sends each file a rule applies to to the configured provider. List files that must never be
+sent under `privacy.exclude` in `tacit.yaml`.
+
+### What a run does
+
+1. **Find.** Every text file that a rule's `files` and `languages` allow is asked about whole.
+   Binary files, `privacy.exclude` and files no rule applies to are skipped, and every run says
+   how many, so a clean run never hides files that were not checked.
+2. **Judge.** One yes-or-no question per rule and file. Questions about the same file share one
+   request, and up to 8 requests run at once.
+3. **Locate.** For each finding only, a second question asks which line of the file is the
+   evidence. The lines are offered numbered, so the model picks one rather than writing a
+   location. In files over 255 lines it first picks a block of lines, then a line in it.
+4. **Report.** Each finding points at its line, with up to two more marked "also here", and the run
+   ends with the tokens it used and their cost.
+
+A request holds at most 64,000 tokens (about 190 KB of code). Larger files are not sent: the run
+lists them as too large to judge, without failing. `longContext: true` raises the limit to 262,000
+tokens, but accuracy falls as the request grows, so prefer narrowing the rule with `files` or
+`check: function`.
 
 The output is the same everywhere. Colors are on in terminals and in CI; set `NO_COLOR=1` to turn
 them off.
@@ -144,7 +164,8 @@ One file, `tacit.yaml`, holds the settings and the rules:
 # yaml-language-server: $schema=https://raw.githubusercontent.com/Kascea/tacit/main/tacit.schema.json
 provider: typesafe
 model: jev-1.13.0                         # always a pinned version
-budget: { maxCandidates: 200, maxCostUsd: 0.50 }
+maxCostUsd: 0.50                          # stop before a run would cost more
+longContext: false                        # true allows files up to 262,000 tokens
 privacy:
   exclude: ['**/secrets/**']              # never sent to a model
 
@@ -169,7 +190,7 @@ such as VS Code with the Red Hat YAML extension, complete fields and flag mistak
 
 | Rule field | Default | Meaning |
 |---|---|---|
-| `check` | `function` | What to ask about: `function`, `commented-function`, `file`, or `match` |
+| `check` | `file` | What `code` is: the whole `file`, each `function` (with the comment above it), or each `match` |
 | `files` | all | Only files matching these globs |
 | `languages` | all | Only these languages |
 | `match` | none | An [ast-grep rule](https://ast-grep.github.io/reference/yaml.html): only ask where it matches. Needs `languages` |
@@ -182,8 +203,13 @@ such as VS Code with the Red Hat YAML extension, complete fields and flag mistak
 Paths in `files`, `examples` and `privacy.exclude` are relative to the folder of the `tacit.yaml`
 they are in.
 
-The question can refer to what the model is sent: `code`, `comment` (above a function, or its
-docstring) and `match` (the matched spot, when `code` is larger).
+The question can refer to what the model is sent: `code`, `file` (its path), `language` (when
+Tacit knows it) and `match` (the matched spot, when `code` is larger). With a `match`, a finding
+stays within the matched code.
+
+Tacit has no rules built in, and no code for any one rule: everything a rule does is in its YAML.
+`check: function` and `match` only narrow what is sent, for questions about one function or one
+spot. They need a language Tacit can parse.
 
 [samples/orders-api](samples/orders-api) is an ASP.NET Core app with 28 rules to try.
 
@@ -222,8 +248,8 @@ its line, with what was expected, then exits with code 2:
 
 ## Checking the rules
 
-`tacit eval` asks the model about every labeled example and compares the score with the label. It
-exits with 1 when the model disagrees with a label, and with 2 when a label could not be checked.
+`tacit eval` asks the model about every labeled example and compares the score with the label.
+A label with `in` must also be found at a line inside that function or type. It exits with 1 when the model disagrees with a label, and with 2 when a label could not be checked.
 
 GitHub Actions ([ci.yml](.github/workflows/ci.yml)) does this on every push, for the starter rule
 and the sample app. So a build fails when a planted mistake is no longer caught, or when correct

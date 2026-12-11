@@ -202,23 +202,6 @@ impl Checker<'_> {
         Some(value)
     }
 
-    pub fn whole_number(&mut self, field: &str, node: &Node) -> Option<usize> {
-        match node.value {
-            Value::Int(value) if value >= 0 => Some(value as usize),
-            _ => {
-                self.report(
-                    node,
-                    format!(
-                        "`{field}` must be a whole number of 0 or more, but it is {}",
-                        node.describe()
-                    ),
-                    None,
-                );
-                None
-            }
-        }
-    }
-
     pub fn boolean(&mut self, field: &str, node: &Node) -> Option<bool> {
         match node.value {
             Value::Bool(value) => Some(value),

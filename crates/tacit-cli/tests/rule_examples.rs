@@ -3,7 +3,9 @@
 
 use std::path::Path;
 
-use tacit_core::finder::find_candidates;
+use ast_grep_core::Language;
+use ast_grep_language::SupportLang;
+use tacit_core::finder::{find_candidates, lines_of};
 use tacit_core::project::Project;
 use tacit_core::rule::Expect;
 
@@ -29,10 +31,22 @@ fn check_project(project: &str) {
                 &project.other_projects,
             )
             .unwrap();
-            let labeled = found
-                .candidates
-                .iter()
-                .any(|candidate| example.within.is_none() || candidate.name == example.within);
+            // A label names a function or type: it must exist, and some piece
+            // sent to the model must cover its lines.
+            let span = example.within.as_ref().map(|name| {
+                let path = root.join(&example.file);
+                let source = std::fs::read_to_string(&path).unwrap();
+                let language = SupportLang::from_path(&path).unwrap();
+                lines_of(&source, language, name)
+            });
+            let labeled = match span {
+                None => !found.candidates.is_empty(),
+                Some(None) => false,
+                Some(Some((start, end))) => found
+                    .candidates
+                    .iter()
+                    .any(|candidate| candidate.lines.0 <= end && start <= candidate.lines.1),
+            };
             if !labeled {
                 problems.push(format!("{}: nothing found for {example:?}", rule.id));
             }

@@ -116,7 +116,7 @@ fn a_wrong_choice_lists_the_right_ones() {
     fails_with(
         &run,
         &[
-            "`check` must be one of function, commented-function, file, match, not `functions`",
+            "`check` must be one of file, function, match, not `functions`",
             "[tacit.yaml:6:12]",
             "did you mean `function`?",
         ],
@@ -201,14 +201,11 @@ fn checks_across_fields_point_at_a_line() {
         ],
     );
 
-    let rule = "    question: Q?\n    check: file\n";
+    let rule = "    question: Q?\n    check: function\n    languages: [json]\n";
     let run = tacit(&[("tacit.yaml", &with_rule(rule))]);
     fails_with(
         &run,
-        &[
-            "`check: file` needs `files` or `languages`",
-            "[tacit.yaml:6:12]",
-        ],
+        &["Tacit cannot find functions in json", "[tacit.yaml:7:17]"],
     );
 }
 
@@ -228,7 +225,7 @@ fn example_files_must_exist() {
 #[test]
 fn settings_mistakes_are_shown_too() {
     let text =
-        "provider: openai\nmodle: jev-1.13.0\nbudgett: {}\nrules:\n  - id: a\n    question: Q?\n";
+        "provider: openai\nmodle: jev-1.13.0\nmaxCostUSD: 1\nrules:\n  - id: a\n    question: Q?\n";
     let run = tacit(&[("tacit.yaml", text)]);
     fails_with(
         &run,
@@ -237,9 +234,14 @@ fn settings_mistakes_are_shown_too() {
             "[tacit.yaml:1:11]",
             "unknown field `modle`",
             "did you mean `model`?",
-            "did you mean `budget`?",
+            "did you mean `maxCostUsd`?",
             "tacit.yaml needs `model`",
         ],
+    );
+    let text = "provider: typesafe\nmodel: jev-1.13.0\nbudget: { maxCostUsd: 1 }\n";
+    fails_with(
+        &tacit(&[("tacit.yaml", text)]),
+        &["`budget` was replaced by `maxCostUsd`"],
     );
     let run = tacit(&[("tacit.yaml", "provider: typesafe\nmodel: jev-latest\n")]);
     fails_with(&run, &["moving alias", "[tacit.yaml:2:8]"]);

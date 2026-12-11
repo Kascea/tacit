@@ -2,7 +2,7 @@
 # Settings, then the rules. Paths are relative to this folder.
 provider: typesafe
 model: jev-1.13.0
-budget: { maxCandidates: 300, maxCostUsd: 0.05 }
+maxCostUsd: 0.05 # stop before a run would cost more
 
 rules:
   - id: async-all-the-way
@@ -32,9 +32,9 @@ rules:
       - { file: src/OrdersApi/Controllers/RefundsController.cs, in: Refund, expect: pass }
 
   - id: comments-tell-the-truth
-    question: 'Does `comment` describe behavior that `code` does not have?'
-    message: 'The comment on this function may not match what it does'
-    check: commented-function
+    question: 'Is any comment in `code` wrong about what the code next to it does?'
+    message: 'This comment may not match what the code does'
+    check: function
     languages: [csharp]
     report: 0.7
     examples:
@@ -62,6 +62,7 @@ rules:
   - id: disposal-is-clear
     question: 'Is the resource created in `match` left undisposed when `code` finishes or throws?'
     message: 'This resource may never be disposed'
+    check: function
     languages: [csharp]
     match: { kind: object_creation_expression, regex: '^new (\w*Stream|Stream(Reader|Writer)|TcpClient|HttpRequestMessage|CancellationTokenSource)\b' }
     examples:
@@ -83,6 +84,7 @@ rules:
   - id: domain-logic-in-domain
     question: 'Does the service method in `code` decide whether an entity may change state by inspecting that entity''s own data, which the entity could do itself?'
     message: 'This decision may belong on the entity it reads from'
+    check: function
     languages: [csharp]
     files: ['**/Services/**']
     examples:
@@ -92,6 +94,7 @@ rules:
   - id: input-validated-at-boundary
     question: 'Does `code` build a file path, query or command from a request value without checking that value first?'
     message: 'This input may be used before it is checked'
+    check: function
     languages: [csharp]
     files: ['**/Controllers/*Controller.cs']
     examples:
@@ -129,7 +132,7 @@ rules:
       - { file: src/OrdersApi/Domain/Order.cs, in: Ship, expect: pass }
 
   - id: multi-tenant-safety
-    question: 'Each order and customer belongs to one tenant, and nothing adds a tenant filter automatically. Can the query in `code` return rows of any tenant?'
+    question: 'Each order and customer belongs to one tenant, and nothing adds a tenant filter automatically. Can the query in `match` return rows of any tenant?'
     message: 'This query may reach another tenant''s data'
     languages: [csharp]
     files: ['**/Persistence/*Repository.cs']
@@ -141,6 +144,7 @@ rules:
   - id: names-say-what-they-do
     question: 'Does the method in `code` have an important side effect that its name does not mention?'
     message: 'This method may do more than its name says'
+    check: function
     languages: [csharp]
     files: ['**/Services/**']
     examples:
@@ -200,6 +204,7 @@ rules:
   - id: pagination-for-collections
     question: 'Does the endpoint in `code` return a list without passing on any page size or limit?'
     message: 'This endpoint may return an unlimited number of items'
+    check: function
     languages: [csharp]
     files: ['**/Controllers/*Controller.cs']
     examples:
@@ -238,7 +243,7 @@ rules:
       - { file: src/OrdersApi/Services/PricingService.cs, in: RefundBatchSize, expect: pass }
 
   - id: tests-test-the-claim
-    question: 'Does the name of the test in `code` claim something that its assertions would not catch if it were broken?'
+    question: 'Does the name of the test in `match` claim something that its assertions would not catch if it were broken?'
     message: 'This test may not check what its name says'
     languages: [csharp]
     files: ['tests/**']
@@ -252,6 +257,7 @@ rules:
   - id: thin-controllers
     question: 'Does the controller action in `code` apply business rules itself, instead of only checking the request, calling a service and returning the result?'
     message: 'This action may contain business logic that belongs in a service'
+    check: function
     languages: [csharp]
     files: ['**/Controllers/*Controller.cs']
     examples:

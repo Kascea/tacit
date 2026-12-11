@@ -80,39 +80,12 @@ pub fn is_function(node: &SyntaxNode) -> bool {
     }
 }
 
-pub struct Comment {
-    pub text: String,
-    /// 1-based line where the comment, or else the function, begins.
-    pub first_line: usize,
-}
-
-/// The comment directly above a function and its docstring, if any.
-pub fn comment_of(function: &SyntaxNode, source: &str) -> Option<Comment> {
+/// Where a function's code begins, as a byte offset and a 1-based line: at
+/// the comment directly above it, if it has one, since that belongs to it.
+pub fn start_with_comment(function: &SyntaxNode, source: &str) -> (usize, usize) {
     let above = comments_above(function, source);
     let first = above.first().unwrap_or(function);
-    let first_line = first.start_pos().line() + 1;
-    let texts: Vec<String> = above
-        .iter()
-        .chain(docstring(function).iter())
-        .map(|comment| comment.text().trim_end().to_string())
-        .collect();
-    (!texts.is_empty()).then(|| Comment {
-        text: texts.join("\n"),
-        first_line,
-    })
-}
-
-fn docstring<'t>(function: &SyntaxNode<'t>) -> Option<SyntaxNode<'t>> {
-    if *function.lang() != SupportLang::Python {
-        return None;
-    }
-    let first = function.field("body")?.named_children().next()?;
-    // Depending on the grammar the string is wrapped in a statement or not.
-    let string = first
-        .named_children()
-        .next()
-        .filter(|_| first.kind() == "expression_statement");
-    Some(string.unwrap_or(first)).filter(|node| node.kind() == "string")
+    (first.range().start, first.start_pos().line() + 1)
 }
 
 /// The unbroken run of comments directly above `function`, top to bottom.

@@ -1418,6 +1418,8 @@ name = "tacit-cli"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "ast-grep-core",
+ "ast-grep-language",
  "clap",
  "miette",
  "serde_json",

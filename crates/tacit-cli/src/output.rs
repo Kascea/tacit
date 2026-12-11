@@ -8,6 +8,7 @@ use miette::{
     Diagnostic, GraphicalReportHandler, GraphicalTheme, LabeledSpan, NamedSource, SourceCode,
 };
 use tacit_core::candidate::{Position, Range};
+use tacit_core::finder::Skipped;
 use tacit_core::problem::{Problem, Problems};
 use tacit_core::run::{Finding, Outcome, Report};
 
@@ -16,6 +17,10 @@ pub struct Summary<'a> {
     pub rules: usize,
     pub model: &'a str,
     pub elapsed: Duration,
+    /// Files no question was asked about, and why.
+    pub skipped: &'a [(String, Skipped)],
+    /// List every file that was not asked about, not only how many.
+    pub coverage: bool,
 }
 
 /// The same output everywhere: in a terminal, in CI and in a file.
@@ -51,7 +56,8 @@ fn themed(terminal: bool) -> GraphicalTheme {
 #[derive(Debug)]
 struct Frame<'a> {
     finding: &'a Finding,
-    source: Option<(NamedSource<String>, LabeledSpan)>,
+    /// The file, and a label for each line the finding points at.
+    source: Option<(NamedSource<String>, Vec<LabeledSpan>)>,
 }
 
 impl fmt::Display for Frame<'_> {
@@ -79,11 +85,15 @@ impl Diagnostic for Frame<'_> {
             model,
             ..
         } = self.finding;
-        Some(Box::new(match self.finding.outcome {
+        let help = match self.finding.outcome {
             Outcome::Review => format!(
                 "score {score:.2}, below report ({report:.2}) but at or above escalate ({escalate:.2}): needs a person to look · {model}"
             ),
             _ => format!("score {score:.2} (reports at ≥ {report:.2}) · {model}"),
+        };
+        Some(Box::new(match self.finding.located {
+            Some(located) => format!("{help} · line chosen with probability {located:.2}"),
+            None => help,
         }))
     }
 
@@ -94,19 +104,23 @@ impl Diagnostic for Frame<'_> {
     }
 
     fn labels(&self) -> Option<Box<dyn Iterator<Item = LabeledSpan> + '_>> {
-        let (_, label) = self.source.as_ref()?;
-        Some(Box::new(std::iter::once(label.clone())))
+        let (_, labels) = self.source.as_ref()?;
+        Some(Box::new(labels.iter().cloned()))
     }
 }
 
 fn write_frame(out: &mut String, finding: &Finding, root: &Path) -> Result<()> {
     let text = std::fs::read_to_string(root.join(&finding.file))?;
-    let source = byte_span(&text, finding.range).map(|(start, length)| {
-        (
-            NamedSource::new(&finding.file, text),
-            LabeledSpan::new(None, start, length),
-        )
-    });
+    let ranges = std::iter::once(finding.range).chain(finding.also.iter().copied());
+    let labels: Vec<LabeledSpan> = ranges
+        .filter_map(|range| byte_span(&text, range))
+        .enumerate()
+        .map(|(index, (start, length))| match index {
+            0 => LabeledSpan::new(None, start, length),
+            _ => LabeledSpan::new(Some("also here".into()), start, length),
+        })
+        .collect();
+    let source = (!labels.is_empty()).then(|| (NamedSource::new(&finding.file, text), labels));
     GraphicalReportHandler::new_themed(theme())
         .with_links(false)
         .with_width(100)
@@ -195,30 +209,131 @@ fn summary_lines(report: &Report, summary: &Summary) -> String {
     // Code nobody judged must not look like code that passed.
     for (count, why) in [
         (report.failed, "the model call failed"),
-        (report.over_budget, "over budget"),
+        (report.over_budget, "over maxCostUsd"),
+        (
+            report.too_large,
+            "too large for one request; `longContext: true` raises the limit",
+        ),
         (report.not_cached, "not in the cache"),
     ] {
         if count > 0 {
             let _ = writeln!(out, "Not judged: {} ({why}).", plural(count, "candidate"));
         }
     }
+    if !report.too_large_files.is_empty() {
+        let _ = writeln!(out, "Too large: {}.", report.too_large_files.join(", "));
+    }
+    out.push_str(&not_asked(summary));
     let _ = writeln!(
         out,
-        "Finished in {:.1}s on {} with {} · {} judged ({} cached) · {} · ~${:.4}",
+        "Finished in {:.1}s on {} with {} · {} judged ({} cached) · {} · {}",
         summary.elapsed.as_secs_f64(),
         plural(summary.files, "file"),
         plural(summary.rules, "rule"),
         plural(report.judged, "candidate"),
         report.cached,
         summary.model,
-        report.cost_usd,
+        cost(report),
     );
     out
+}
+
+/// Files no question was asked about, so that a clean run is not mistaken
+/// for a run that looked at everything.
+fn not_asked(summary: &Summary) -> String {
+    let mut out = String::new();
+    if summary.skipped.is_empty() {
+        return out;
+    }
+    let count = |reason| {
+        summary
+            .skipped
+            .iter()
+            .filter(|(_, why)| *why == reason)
+            .count()
+    };
+    let plural = |count: usize| if count == 1 { "file" } else { "files" };
+    let mut parts = Vec::new();
+    let no_rule = count(Skipped::NoRule);
+    if no_rule > 0 {
+        let mut kinds: Vec<String> = summary
+            .skipped
+            .iter()
+            .filter(|(_, why)| *why == Skipped::NoRule)
+            .map(|(file, _)| match file.rsplit_once('.') {
+                Some((name, extension)) if !name.ends_with('/') && !name.is_empty() => {
+                    format!(".{extension}")
+                }
+                _ => file.rsplit('/').next().unwrap_or(file).to_string(),
+            })
+            .collect();
+        kinds.sort();
+        kinds.dedup();
+        let shown = kinds.iter().take(5).cloned().collect::<Vec<_>>().join(", ");
+        let more = if kinds.len() > 5 { ", …" } else { "" };
+        parts.push(format!(
+            "{no_rule} {} no rule applies to ({shown}{more})",
+            plural(no_rule)
+        ));
+    }
+    for (reason, words) in [
+        (Skipped::NotText, "that are not text"),
+        (Skipped::Excluded, "in privacy.exclude"),
+    ] {
+        let n = count(reason);
+        if n > 0 {
+            let words = if n == 1 {
+                words.replace("are", "is")
+            } else {
+                words.to_string()
+            };
+            parts.push(format!("{n} {} {words}", plural(n)));
+        }
+    }
+    let _ = writeln!(out, "Not asked about: {}.", parts.join(" · "));
+    if summary.coverage {
+        for (file, why) in summary.skipped {
+            let why = match why {
+                Skipped::NoRule => "no rule applies",
+                Skipped::NotText => "not text",
+                Skipped::Excluded => "privacy.exclude",
+            };
+            let _ = writeln!(out, "  {file}: {why}");
+        }
+    } else {
+        let _ = writeln!(out, "Run with --coverage to list them.");
+    }
+    out
+}
+
+/// What the run cost: billed input tokens, at the provider's published price.
+/// Cached answers are free.
+pub fn cost(report: &Report) -> String {
+    let digits = report.input_tokens.to_string();
+    let mut tokens = String::new();
+    for (index, digit) in digits.chars().enumerate() {
+        if index > 0 && (digits.len() - index).is_multiple_of(3) {
+            tokens.push(',');
+        }
+        tokens.push(digit);
+    }
+    format!("{tokens} tokens · ${:.4}", report.cost_usd)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn cost_shows_tokens_and_dollars() {
+        let report = Report {
+            input_tokens: 1_234_567,
+            cost_usd: 1_234_567.0 * 0.042 / 1e6,
+            ..Report::default()
+        };
+        assert_eq!(cost(&report), "1,234,567 tokens · $0.0519");
+        assert_eq!(cost(&Report::default()), "0 tokens · $0.0000");
+    }
 
     #[test]
     fn spans_count_characters_not_bytes() {

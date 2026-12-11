@@ -6,7 +6,7 @@ use std::time::Duration;
 use anyhow::{Context, Result, bail, ensure};
 use serde::Deserialize;
 use serde_json::{Value, json};
-use tacit_core::provider::{Answers, Provider};
+use tacit_core::provider::{Answer, Answers, Limits, Provider, Question};
 
 pub const DEFAULT_BASE_URL: &str = "https://api.typesafe.ai";
 
@@ -19,19 +19,25 @@ pub struct TypeSafe {
     url: String,
     api_key: String,
     model: String,
+    long_context: bool,
 }
 
 #[derive(Deserialize)]
 struct Response {
     model: String,
-    answers: BTreeMap<String, Answer>,
+    answers: BTreeMap<String, WireAnswer>,
     usage: Usage,
 }
 
 #[derive(Deserialize)]
-struct Answer {
+#[serde(tag = "type", rename_all = "lowercase")]
+enum WireAnswer {
     /// The probability that the answer is yes.
-    noul: f64,
+    Noul { noul: f64 },
+    /// A probability for each option.
+    Choice {
+        probabilities: BTreeMap<String, f64>,
+    },
 }
 
 #[derive(Deserialize)]
@@ -46,7 +52,9 @@ struct Failure {
 }
 
 impl TypeSafe {
-    pub fn new(base_url: &str, api_key: &str, model: &str) -> Self {
+    /// `long_context` raises the limits to 262k tokens a request, at the same
+    /// price per token: https://docs.typesafe.ai/go/models.md#long-context
+    pub fn new(base_url: &str, api_key: &str, model: &str, long_context: bool) -> Self {
         let agent = ureq::Agent::config_builder()
             .timeout_global(Some(TIMEOUT))
             // Statuses are handled below so the error body can be shown.
@@ -60,6 +68,7 @@ impl TypeSafe {
             url: format!("{}/v1/systemone", base_url.trim_end_matches('/')),
             api_key: api_key.to_string(),
             model: model.to_string(),
+            long_context,
         }
     }
 
@@ -72,10 +81,14 @@ impl TypeSafe {
             error,
             retry_after: None,
         };
-        let mut response = self
+        let mut request = self
             .agent
             .post(&self.url)
-            .header("Authorization", format!("Bearer {}", self.api_key))
+            .header("Authorization", format!("Bearer {}", self.api_key));
+        if self.long_context {
+            request = request.header("TypeSafe-Danger-Zone-Long-Context", "true");
+        }
+        let mut response = request
             .send_json(body)
             .map_err(|error| retry(error.into(), backoff))?;
 
@@ -108,19 +121,37 @@ impl TypeSafe {
     }
 }
 
-fn request_body(model: &str, state: &Value, questions: &BTreeMap<String, String>) -> Value {
+fn request_body(model: &str, state: &Value, questions: &BTreeMap<String, Question>) -> Value {
     let questions: BTreeMap<_, _> = questions
         .iter()
-        .map(|(id, text)| (id, json!({ "type": "noul", "instructions": text })))
+        .map(|(id, question)| {
+            let question = match question {
+                Question::Noul { instructions } => {
+                    json!({ "type": "noul", "instructions": instructions })
+                }
+                // Each option's text is in the state, so it needs no description.
+                Question::Choice {
+                    instructions,
+                    options,
+                } => {
+                    let criteria: serde_json::Map<String, Value> = options
+                        .iter()
+                        .map(|option| (option.clone(), Value::Null))
+                        .collect();
+                    json!({ "type": "choice", "instructions": instructions, "criteria": criteria })
+                }
+            };
+            (id, question)
+        })
         .collect();
     json!({ "model": model, "state": state, "questions": questions })
 }
 
 impl Provider for TypeSafe {
-    fn ask(&self, state: &Value, questions: &BTreeMap<String, String>) -> Result<Answers> {
+    fn ask(&self, state: &Value, questions: &BTreeMap<String, Question>) -> Result<Answers> {
         let body = request_body(&self.model, state, questions);
         let mut attempt = 1;
-        let response = loop {
+        let mut response = loop {
             match self.request(&body, Duration::from_millis(250 << attempt)) {
                 Ok(response) => break response,
                 Err(Failure { error, retry_after }) => match retry_after {
@@ -133,23 +164,54 @@ impl Provider for TypeSafe {
             }
         };
 
-        let mut probabilities = BTreeMap::new();
-        for id in questions.keys() {
-            let Some(answer) = response.answers.get(id) else {
-                bail!("TypeSafe left a question unanswered");
-            };
+        let probability = |value: f64| {
             ensure!(
-                (0.0..=1.0).contains(&answer.noul),
-                "TypeSafe returned {}, which is not a probability",
-                answer.noul
+                (0.0..=1.0).contains(&value),
+                "TypeSafe returned {value}, which is not a probability"
             );
-            probabilities.insert(id.clone(), answer.noul);
+            Ok(value)
+        };
+        let mut answers = BTreeMap::new();
+        for (id, question) in questions {
+            let answer = match (question, response.answers.remove(id)) {
+                (Question::Noul { .. }, Some(WireAnswer::Noul { noul })) => {
+                    Answer::Noul(probability(noul)?)
+                }
+                (Question::Choice { options, .. }, Some(WireAnswer::Choice { probabilities })) => {
+                    for (option, value) in &probabilities {
+                        ensure!(
+                            options.contains(option),
+                            "TypeSafe chose an unknown option {option:?}"
+                        );
+                        probability(*value)?;
+                    }
+                    Answer::Choice(probabilities)
+                }
+                (_, Some(_)) => bail!("TypeSafe answered a question with the wrong type"),
+                (_, None) => bail!("TypeSafe left a question unanswered"),
+            };
+            answers.insert(id.clone(), answer);
         }
         Ok(Answers {
-            probabilities,
+            answers,
             model: response.model,
             input_tokens: response.usage.input_tokens,
         })
+    }
+
+    fn limits(&self) -> Limits {
+        // https://docs.typesafe.ai/go/models.md#context-length
+        if self.long_context {
+            Limits {
+                per_request: 262_000,
+                per_question: 262_000,
+            }
+        } else {
+            Limits {
+                per_request: 64_000,
+                per_question: 32_000,
+            }
+        }
     }
 
     fn usd_per_million_input_tokens(&self) -> f64 {
@@ -165,13 +227,34 @@ mod tests {
 
     #[test]
     fn builds_the_documented_request() {
-        let questions = BTreeMap::from([("q1".to_string(), "Is it stale?".to_string())]);
+        let questions = BTreeMap::from([
+            (
+                "q1".to_string(),
+                Question::Noul {
+                    instructions: "Is it stale?".into(),
+                },
+            ),
+            (
+                "q2".to_string(),
+                Question::Choice {
+                    instructions: "Which line?".into(),
+                    options: vec!["L1".into(), "L3".into()],
+                },
+            ),
+        ]);
         assert_eq!(
             request_body("jev-1.13.0", &json!({ "code": "x" }), &questions),
             json!({
                 "model": "jev-1.13.0",
                 "state": { "code": "x" },
-                "questions": { "q1": { "type": "noul", "instructions": "Is it stale?" } }
+                "questions": {
+                    "q1": { "type": "noul", "instructions": "Is it stale?" },
+                    "q2": {
+                        "type": "choice",
+                        "instructions": "Which line?",
+                        "criteria": { "L1": null, "L3": null }
+                    }
+                }
             })
         );
     }
