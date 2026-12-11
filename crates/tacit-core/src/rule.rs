@@ -5,7 +5,7 @@ use anyhow::{Context, Result, ensure};
 use ast_grep_config::{DeserializeEnv, RuleCore, SerializableRule, SerializableRuleCore};
 use ast_grep_language::SupportLang;
 use globset::{GlobBuilder, GlobSet, GlobSetBuilder};
-use serde::{Deserialize, Serialize};
+use serde::Deserialize;
 
 use crate::config::Override;
 use crate::function::has_functions;
@@ -13,7 +13,7 @@ use crate::function::has_functions;
 const DEFAULT_REPORT: f64 = 0.85;
 const DEFAULT_ESCALATE: f64 = 0.6;
 
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Severity {
     #[default]

@@ -1,23 +1,14 @@
 use std::fmt::{self, Write};
+use std::io::IsTerminal;
 use std::path::Path;
 use std::time::Duration;
 
 use anyhow::Result;
-use clap::ValueEnum;
 use miette::{
     Diagnostic, GraphicalReportHandler, GraphicalTheme, LabeledSpan, NamedSource, SourceCode,
 };
 use tacit_core::candidate::{Position, Range};
 use tacit_core::run::{Finding, Outcome, Report};
-
-#[derive(Debug, Clone, Copy, ValueEnum)]
-pub enum Format {
-    /// Code frames for people
-    Default,
-    /// GitHub Actions annotations
-    Github,
-    Json,
-}
 
 pub struct Summary<'a> {
     pub files: usize,
@@ -26,38 +17,29 @@ pub struct Summary<'a> {
     pub elapsed: Duration,
 }
 
-pub fn render(
-    format: Format,
-    report: &Report,
-    summary: &Summary,
-    root: &Path,
-    quiet: bool,
-) -> Result<String> {
-    let shown: Vec<&Finding> = report
-        .findings
-        .iter()
-        .filter(|finding| !quiet || finding.outcome == Outcome::Error)
-        .collect();
-    Ok(match format {
-        Format::Default => {
-            let mut out = String::new();
-            for finding in shown {
-                write_frame(&mut out, finding, root)?;
-                out.push('\n');
-            }
-            out + &summary_lines(report, summary)
+/// The same output everywhere: in a terminal, in CI and in a file.
+pub fn render(report: &Report, summary: &Summary, root: &Path, quiet: bool) -> Result<String> {
+    let mut out = String::new();
+    for finding in &report.findings {
+        if !quiet || finding.outcome == Outcome::Error {
+            write_frame(&mut out, finding, root)?;
+            out.push('\n');
         }
-        Format::Github => shown.into_iter().map(github_line).collect(),
-        Format::Json => {
-            let mut value = serde_json::to_value(report)?;
-            value["findings"] = serde_json::to_value(shown)?;
-            serde_json::to_string_pretty(&value)? + "\n"
-        }
-    })
+    }
+    Ok(out + &summary_lines(report, summary))
 }
 
-fn title(finding: &Finding) -> String {
-    format!("tacit({})", finding.rule)
+/// CI logs show colors but are not terminals, so miette would draw plain text.
+fn theme() -> GraphicalTheme {
+    let set = |name| std::env::var_os(name).is_some_and(|value| !value.is_empty());
+    let color = !set("NO_COLOR") && (std::io::stdout().is_terminal() || set("CI"));
+    let mut theme = if color {
+        GraphicalTheme::unicode()
+    } else {
+        GraphicalTheme::unicode_nocolor()
+    };
+    theme.characters.advice = "?".into();
+    theme
 }
 
 /// A finding in the shape miette draws.
@@ -69,7 +51,7 @@ struct Frame<'a> {
 
 impl fmt::Display for Frame<'_> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "{}: {}", title(self.finding), self.finding.message)
+        write!(f, "tacit({}): {}", self.finding.rule, self.finding.message)
     }
 }
 
@@ -120,9 +102,7 @@ fn write_frame(out: &mut String, finding: &Finding, root: &Path) -> Result<()> {
             LabeledSpan::new(None, start, length),
         )
     });
-    let mut theme = GraphicalTheme::default();
-    theme.characters.advice = "?".into();
-    GraphicalReportHandler::new_themed(theme)
+    GraphicalReportHandler::new_themed(theme())
         .with_links(false)
         .with_width(100)
         .render_report(out, &Frame { finding, source })?;
@@ -181,53 +161,9 @@ fn summary_lines(report: &Report, summary: &Summary) -> String {
     out
 }
 
-fn github_line(finding: &Finding) -> String {
-    let level = match finding.outcome {
-        Outcome::Error => "error",
-        Outcome::Warning => "warning",
-        Outcome::Review => "notice",
-    };
-    // Unescaped file names or messages could inject other workflow commands.
-    let data = |text: &str| {
-        text.replace('%', "%25")
-            .replace('\r', "%0D")
-            .replace('\n', "%0A")
-    };
-    let property = |text: &str| data(text).replace(':', "%3A").replace(',', "%2C");
-    format!(
-        "::{level} file={},line={},col={},title={}::{} (score {:.2})\n",
-        property(&finding.file),
-        finding.range.start.line,
-        finding.range.start.col,
-        property(&title(finding)),
-        data(&finding.message),
-        finding.score,
-    )
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn github_annotations_are_escaped() {
-        let at = Position { line: 3, col: 5 };
-        let line = github_line(&Finding {
-            rule: "r".into(),
-            outcome: Outcome::Review,
-            message: "50%\n::error::x".into(),
-            file: "a,b:c.ts".into(),
-            range: Range { start: at, end: at },
-            score: 0.7,
-            report: 0.85,
-            escalate: 0.6,
-            model: "m".into(),
-        });
-        assert_eq!(
-            line,
-            "::notice file=a%2Cb%3Ac.ts,line=3,col=5,title=tacit(r)::50%25%0A::error::x (score 0.70)\n"
-        );
-    }
 
     #[test]
     fn spans_count_characters_not_bytes() {

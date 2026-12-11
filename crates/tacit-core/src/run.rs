@@ -5,7 +5,6 @@ use std::sync::Mutex;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use anyhow::Result;
-use serde::Serialize;
 use serde_json::Value;
 
 use crate::cache::{Cache, Judgment, key};
@@ -16,8 +15,7 @@ use crate::rule::{Rule, Severity};
 
 const CONCURRENT_REQUESTS: usize = 8;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "lowercase")]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Outcome {
     Warning,
     Error,
@@ -25,7 +23,7 @@ pub enum Outcome {
     Review,
 }
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone)]
 pub struct Finding {
     pub rule: String,
     pub outcome: Outcome,
@@ -38,7 +36,7 @@ pub struct Finding {
     pub model: String,
 }
 
-#[derive(Debug, Default, Serialize)]
+#[derive(Debug, Default)]
 pub struct Report {
     pub findings: Vec<Finding>,
     /// Candidates with a verdict, cached or new.
@@ -54,7 +52,6 @@ pub struct Report {
     pub errors: Vec<String>,
     pub cost_usd: f64,
     /// The score of each candidate, in the order given; `None` if not judged.
-    #[serde(skip)]
     pub scores: Vec<Option<f64>>,
 }
 

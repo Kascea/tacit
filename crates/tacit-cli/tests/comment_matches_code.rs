@@ -135,13 +135,12 @@ fn reports_stale_comments_and_passes_accurate_ones_in_every_language() {
     });
     let project = project();
 
-    let output = tacit(project.path(), &["--format", "json"], Some(&model));
+    let output = tacit(project.path(), &[], Some(&model));
     assert!(output.status.success(), "{output:?}");
-    let report: Value = serde_json::from_str(&stdout(&output)).unwrap();
-    let findings = report["findings"].as_array().unwrap();
-    let reported: Vec<&str> = findings
-        .iter()
-        .map(|finding| finding["file"].as_str().unwrap())
+    let text = stdout(&output);
+    let reported: Vec<&str> = text
+        .lines()
+        .filter_map(|line| line.split_once("╭─[")?.1.split(':').next())
         .collect();
     assert_eq!(
         reported,
@@ -152,11 +151,10 @@ fn reports_stale_comments_and_passes_accurate_ones_in_every_language() {
         ]
     );
     assert!(
-        findings
-            .iter()
-            .all(|finding| finding["outcome"] == "warning")
+        text.contains("Found 3 warnings, 0 errors and 0 to review."),
+        "{text}"
     );
-    assert_eq!(report["judged"], starter_rule().examples.len());
+    assert!(text.contains("6 candidates judged"), "{text}");
 
     // The model saw each comment and its function, and nothing else.
     for request in model.requests.lock().unwrap().iter() {

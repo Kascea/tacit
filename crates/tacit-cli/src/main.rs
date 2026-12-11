@@ -14,7 +14,7 @@ use tacit_core::finder::find_candidates;
 use tacit_core::rule::load_rules;
 use tacit_core::run::{Outcome, judge};
 
-use output::{Format, Summary};
+use output::Summary;
 
 /// Lint rules for the judgment calls your linter can't make.
 #[derive(Parser)]
@@ -30,10 +30,6 @@ struct Args {
     /// Config file [default: tacit.json or tacit.yaml in the current directory]
     #[arg(short, long, global = true)]
     config: Option<PathBuf>,
-
-    /// Output format
-    #[arg(short, long, value_enum, default_value_t = Format::Default)]
-    format: Format,
 
     /// Only check code changed since this git ref
     #[arg(long, value_name = "REF")]
@@ -151,10 +147,7 @@ fn run(args: &Args) -> Result<ExitCode> {
             model: &config.model,
             elapsed: started.elapsed(),
         };
-        print!(
-            "{}",
-            output::render(args.format, &report, &summary, &root, args.quiet)?
-        );
+        print!("{}", output::render(&report, &summary, &root, args.quiet)?);
     }
 
     let warnings = report.count(Outcome::Warning);
