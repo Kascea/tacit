@@ -1,0 +1,8 @@
+id: no-swallowed-failures
+question: 'Does the catch block in `match` hide a failure that the caller of `code` needed to know about?'
+message: 'This catch block may hide a failure the caller needs to know about'
+languages: [csharp]
+match: { kind: catch_clause }
+examples:
+  - { file: ../../src/OrdersApi/Services/PaymentService.cs, in: ChargeAsync, expect: report }
+  - { file: ../../src/OrdersApi/Services/PaymentService.cs, in: TrySendReceiptAsync, expect: pass }

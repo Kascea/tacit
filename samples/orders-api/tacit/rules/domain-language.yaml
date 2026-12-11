@@ -1,0 +1,11 @@
+id: domain-language
+question: 'Our glossary is: Order, OrderLine (one product and its quantity in an order), Customer, Tenant, Quote, Refund. Is the type in `code` one of these concepts under a different name?'
+message: 'This name may not use our domain''s terms'
+check: match
+languages: [csharp]
+files: ['**/Domain/**', '**/Contracts/**']
+match: { any: [{ kind: class_declaration }, { kind: record_declaration }] }
+report: 0.7
+examples:
+  - { file: ../../src/OrdersApi/Contracts/Contracts.cs, in: PurchaseItem, expect: report }
+  - { file: ../../src/OrdersApi/Domain/OrderLine.cs, in: OrderLine, expect: pass }

@@ -1,0 +1,8 @@
+id: config-not-constants
+question: 'Does `code` hard-code a business setting, such as a price, rate or threshold, that should come from configuration?'
+message: 'This value may belong in configuration'
+languages: [csharp]
+files: ['**/Services/**']
+examples:
+  - { file: ../../src/OrdersApi/Services/ShippingCalculator.cs, in: ShippingCost, expect: report }
+  - { file: ../../src/OrdersApi/Services/ShippingCalculator.cs, in: HandlingFee, expect: pass }

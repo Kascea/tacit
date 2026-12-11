@@ -12,8 +12,7 @@ use std::process::{Command, Output};
 use std::sync::{Arc, Mutex};
 
 use serde_json::{Value, json};
-use tacit_core::finder::find_candidates;
-use tacit_core::rule::{Expect, Rule, load_rules};
+use tacit_core::rule::{Rule, load_rules};
 
 const RULES: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../tacit/rules");
 
@@ -128,7 +127,7 @@ fn reports_stale_comments_and_passes_accurate_ones_in_every_language() {
     // Stands in for the model: the stale examples tax first, then discount.
     let model = FakeModel::start(|state| {
         let code = state["code"].as_str().unwrap();
-        if code.contains("taxed * 0.9") {
+        if code.contains("taxed - 10") {
             0.91
         } else {
             0.08
@@ -164,7 +163,7 @@ fn reports_stale_comments_and_passes_accurate_ones_in_every_language() {
         let state = request["state"].as_object().unwrap();
         assert_eq!(state.keys().collect::<Vec<_>>(), ["code", "comment"]);
         let comment = state["comment"].as_str().unwrap();
-        assert!(comment.contains("Applies the 10% loyalty discount before tax."));
+        assert!(comment.contains("Applies the $10 loyalty discount before tax."));
     }
 }
 
@@ -194,27 +193,43 @@ fn middle_scores_need_a_person_and_never_fail_the_run() {
 }
 
 #[test]
-fn every_example_of_every_rule_is_matched() {
-    let dir = Path::new(RULES).canonicalize().unwrap();
-    for rule in load_rules(&dir, &Default::default()).unwrap() {
-        let files: Vec<_> = rule
-            .examples
-            .iter()
-            .map(|example| example.file.clone())
-            .collect();
-        for expect in [Expect::Report, Expect::Pass] {
-            let labeled = rule.examples.iter().any(|example| example.expect == expect);
-            assert!(labeled, "{} has no example to {expect:?}", rule.id);
-        }
-        for file in files {
-            let found = find_candidates(
-                &dir,
-                std::slice::from_ref(&file),
-                std::slice::from_ref(&rule),
-                &Default::default(),
-            )
-            .unwrap();
-            assert_eq!(found.candidates.len(), 1, "{}: {}", rule.id, file.display());
-        }
+fn eval_fails_when_the_model_disagrees_with_a_label() {
+    let project = project();
+    let examples = project.path().join("tacit/rules/examples");
+    std::fs::create_dir(&examples).unwrap();
+    for example in starter_rule().examples {
+        let target = project.path().join("tacit/rules").join(&example.file);
+        std::fs::copy(Path::new(RULES).join(&example.file), target).unwrap();
     }
+    let eval = |args: &[&str], model| {
+        let output = tacit(project.path(), &[&["eval"], args].concat(), model);
+        (output.status.code(), stdout(&output))
+    };
+
+    let (code, text) = eval(&["--replay"], None);
+    assert_eq!(code, Some(2), "{text}");
+    assert!(
+        text.contains("0 of 6 labels hold, 0 wrong, 6 not checked"),
+        "{text}"
+    );
+
+    // A model that reports everything gets the three accurate comments wrong.
+    let eager = FakeModel::start(|_| 0.91);
+    let (code, text) = eval(&["--model", "eager-1"], Some(&eager));
+    assert_eq!(code, Some(1), "{text}");
+    assert!(
+        text.contains("3 of 6 labels hold, 3 wrong, 0 not checked"),
+        "{text}"
+    );
+
+    let right = FakeModel::start(|state| {
+        let code = state["code"].as_str().unwrap();
+        if code.contains("taxed - 10") {
+            0.91
+        } else {
+            0.08
+        }
+    });
+    let (code, text) = eval(&[], Some(&right));
+    assert_eq!(code, Some(0), "{text}");
 }

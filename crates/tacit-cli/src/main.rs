@@ -1,3 +1,4 @@
+mod eval;
 mod output;
 
 use std::path::{Path, PathBuf};
@@ -5,7 +6,7 @@ use std::process::ExitCode;
 use std::time::Instant;
 
 use anyhow::{Context, Result, bail};
-use clap::{Parser, ValueEnum};
+use clap::{Parser, Subcommand, ValueEnum};
 use tacit_core::cache::Cache;
 use tacit_core::changed::ChangedLines;
 use tacit_core::config::{Config, ProviderKind};
@@ -19,12 +20,15 @@ use output::{Format, Summary};
 #[derive(Parser)]
 #[command(name = "tacit", version)]
 struct Args {
+    #[command(subcommand)]
+    command: Option<Command>,
+
     /// Files or directories to check
     #[arg(default_value = ".")]
     paths: Vec<PathBuf>,
 
     /// Config file [default: tacit.json or tacit.yaml in the current directory]
-    #[arg(short, long)]
+    #[arg(short, long, global = true)]
     config: Option<PathBuf>,
 
     /// Output format
@@ -36,7 +40,7 @@ struct Args {
     changed: Option<String>,
 
     /// Judge from the cache only; needs no API key
-    #[arg(long)]
+    #[arg(long, global = true)]
     replay: bool,
 
     /// Fail when there are warnings
@@ -56,16 +60,25 @@ struct Args {
     silent: bool,
 
     /// Spend at most this much on model calls
-    #[arg(long, value_name = "USD")]
+    #[arg(long, value_name = "USD", global = true)]
     budget_usd: Option<f64>,
 
     /// Use another provider than the config
-    #[arg(long, value_enum)]
+    #[arg(long, value_enum, global = true)]
     provider: Option<ProviderArg>,
 
     /// Use another model than the config
-    #[arg(long)]
+    #[arg(long, global = true)]
     model: Option<String>,
+}
+
+#[derive(Subcommand)]
+enum Command {
+    /// Check rules against their labeled examples
+    Eval {
+        /// Only these rules
+        rules: Vec<String>,
+    },
 }
 
 #[derive(Clone, Copy, ValueEnum)]
@@ -100,6 +113,9 @@ fn run(args: &Args) -> Result<ExitCode> {
         .context("the config file has no parent directory")?
         .to_path_buf();
     let rules = load_rules(&root.join(&config.rules), &config.overrides)?;
+    if let Some(Command::Eval { rules: only }) = &args.command {
+        return eval::run(&root, &config, rules, only, args.replay);
+    }
 
     // Paths on the command line are relative to the current directory.
     let cwd = std::env::current_dir()?;

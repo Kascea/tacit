@@ -1,0 +1,9 @@
+id: use-our-abstractions
+question: 'Our wrappers are `IClock` for the time and `IFileStore` for saving files. Does `match` bypass them, in a class that does not implement either one?'
+message: 'This may bypass one of our wrappers'
+check: file
+languages: [csharp]
+match: { kind: member_access_expression, regex: '^(System\.IO\.)?(DateTime(Offset)?\.(Utc)?Now|File\.Write\w+)$' }
+examples:
+  - { file: ../../src/OrdersApi/Services/OrderReportService.cs, in: DeleteOldOrdersAsync, expect: report }
+  - { file: ../../src/OrdersApi/Infrastructure/LocalFileStore.cs, in: SaveAsync, expect: pass }

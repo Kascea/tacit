@@ -1,0 +1,8 @@
+id: disposal-is-clear
+question: 'Is the resource created in `match` left undisposed when `code` finishes or throws?'
+message: 'This resource may never be disposed'
+languages: [csharp]
+match: { kind: object_creation_expression, regex: '^new (\w*Stream|Stream(Reader|Writer)|TcpClient|HttpRequestMessage|CancellationTokenSource)\b' }
+examples:
+  - { file: ../../src/OrdersApi/Services/OrderReportService.cs, in: ExportCsvAsync, expect: report }
+  - { file: ../../src/OrdersApi/Services/OrderReportService.cs, in: ExportSkusAsync, expect: pass }

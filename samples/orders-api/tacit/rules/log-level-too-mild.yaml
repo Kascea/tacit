@@ -1,0 +1,8 @@
+id: log-level-too-mild
+question: 'Does `match` log a failed operation at a level that is hidden by default, such as Debug or Trace?'
+message: 'A real failure may be logged where nobody will see it'
+languages: [csharp]
+match: { kind: invocation_expression, regex: '^\w+\.Log(Trace|Debug|Information|Warning|Error|Critical)\(' }
+examples:
+  - { file: ../../src/OrdersApi/Services/PaymentService.cs, in: ChargeAsync, expect: report }
+  - { file: ../../src/OrdersApi/Services/PaymentService.cs, in: RefundAsync, expect: pass }

@@ -53,6 +53,9 @@ pub struct Report {
     /// The distinct reasons for those failures.
     pub errors: Vec<String>,
     pub cost_usd: f64,
+    /// The score of each candidate, in the order given; `None` if not judged.
+    #[serde(skip)]
+    pub scores: Vec<Option<f64>>,
 }
 
 impl Report {
@@ -86,7 +89,7 @@ struct Request<'a> {
 }
 
 /// Judge `candidates`. Without a `provider` only the cache is used (`--replay`).
-/// Candidates whose rule is not in `rules` are ignored.
+/// Every candidate must come from one of `rules`.
 pub fn judge(
     rules: &[Rule],
     candidates: &[Candidate],
@@ -98,13 +101,13 @@ pub fn judge(
     let rules: HashMap<&str, &Rule> = rules.iter().map(|rule| (rule.id.as_str(), rule)).collect();
     let candidates: Vec<(&Candidate, &Rule, String)> = candidates
         .iter()
-        .filter_map(|candidate| {
-            let rule = *rules.get(candidate.rule.as_str())?;
-            Some((
+        .map(|candidate| {
+            let rule = rules[candidate.rule.as_str()];
+            (
                 candidate,
                 rule,
                 key(model, &rule.question, &candidate.state),
-            ))
+            )
         })
         .collect();
 
@@ -162,7 +165,11 @@ pub fn judge(
     }
 
     for (candidate, rule, key) in &candidates {
-        let Some(judgment) = judgments.get(key) else {
+        let judgment = judgments.get(key);
+        report
+            .scores
+            .push(judgment.map(|judgment| judgment.probability));
+        let Some(judgment) = judgment else {
             match failed.get(key) {
                 Some(error) => {
                     report.failed += 1;
@@ -292,6 +299,7 @@ mod tests {
         Candidate {
             rule: rule.into(),
             file: format!("{code}.ts"),
+            name: None,
             range: Range { start: at, end: at },
             lines: (1, 1),
             state: json!({ "code": code }),
@@ -363,6 +371,7 @@ mod tests {
             (1, 1, 1)
         );
         assert_eq!(report.errors, ["model unavailable"]);
+        assert_eq!(report.scores, [None, Some(0.1), None]);
 
         let free = Budget {
             max_cost_usd: 0.0,

@@ -1,0 +1,11 @@
+id: meaningful-exceptions
+question: 'Does the exception in `match` fail to say which condition was not met?'
+message: 'The caller may not be able to act on this exception'
+languages: [csharp]
+match:
+  any:
+    - { kind: throw_statement, has: { kind: object_creation_expression } }
+    - { kind: throw_expression }
+examples:
+  - { file: ../../src/OrdersApi/Domain/Order.cs, in: Refund, expect: report }
+  - { file: ../../src/OrdersApi/Domain/Order.cs, in: Ship, expect: pass }

@@ -145,6 +145,7 @@ mod tests {
         changed.touches(&Candidate {
             rule: "r".into(),
             file: file.into(),
+            name: None,
             range: Range { start: at, end: at },
             lines,
             state: serde_json::Value::Null,

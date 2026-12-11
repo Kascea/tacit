@@ -1,0 +1,9 @@
+id: comments-tell-the-truth
+question: 'Does `comment` describe behavior that `code` does not have?'
+message: 'The comment on this function may not match what it does'
+check: commented-function
+languages: [csharp]
+report: 0.7
+examples:
+  - { file: ../../src/OrdersApi/Domain/Order.cs, in: TotalWithTax, expect: report }
+  - { file: ../../src/OrdersApi/Domain/Order.cs, in: UnitCount, expect: pass }

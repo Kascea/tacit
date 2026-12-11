@@ -1,0 +1,8 @@
+id: domain-logic-in-domain
+question: 'Does the service method in `code` decide whether an entity may change state by inspecting that entity''s own data, which the entity could do itself?'
+message: 'This decision may belong on the entity it reads from'
+languages: [csharp]
+files: ['**/Services/**']
+examples:
+  - { file: ../../src/OrdersApi/Services/OrderService.cs, in: CancelAsync, expect: report }
+  - { file: ../../src/OrdersApi/Services/OrderService.cs, in: ShipAsync, expect: pass }

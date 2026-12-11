@@ -1,0 +1,11 @@
+id: tests-test-the-claim
+question: 'Does the name of the test in `code` claim something that its assertions would not catch if it were broken?'
+message: 'This test may not check what its name says'
+languages: [csharp]
+files: ['tests/**']
+match:
+  kind: method_declaration
+  has: { kind: attribute_list, regex: 'Fact|Theory' }
+examples:
+  - { file: ../../tests/OrdersApi.Tests/OrderTests.cs, in: TotalWithTax_subtracts_the_discount_before_adding_tax, expect: report }
+  - { file: ../../tests/OrdersApi.Tests/OrderTests.cs, in: Ship_rejects_a_cancelled_order_and_leaves_it_cancelled, expect: pass }

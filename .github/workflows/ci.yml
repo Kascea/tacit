@@ -1,0 +1,71 @@
+name: CI
+
+# Only pushes: pull requests from forks do not get the API key, and should not.
+on:
+  push:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  test:
+    name: Tests
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/cache@v6
+        with:
+          path: |
+            ~/.cargo/registry
+            target
+          key: test-${{ runner.os }}-${{ hashFiles('Cargo.lock') }}
+      - run: rustup toolchain install stable --profile minimal --component clippy,rustfmt
+      - run: cargo fmt --check
+      - run: cargo clippy --locked --all-targets -- -D warnings
+      - run: cargo test --locked
+
+      - uses: actions/setup-dotnet@v6
+        with:
+          dotnet-version: 10.0.x
+      - name: Build and test the sample app
+        run: dotnet test
+        working-directory: samples/orders-api
+
+  # Separate from the tests, so a model outage is easy to tell from a bug.
+  rules:
+    name: Rules catch the planted mistakes
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/cache@v6
+        with:
+          path: |
+            ~/.cargo/registry
+            target
+          key: rules-${{ runner.os }}-${{ hashFiles('Cargo.lock') }}
+      # Caches cannot be changed, so every run saves a new one and starts from
+      # the latest. Unchanged questions then keep their answers.
+      - uses: actions/cache@v6
+        with:
+          path: |
+            .tacit/judgments
+            samples/orders-api/.tacit/judgments
+          key: judgments-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: judgments-
+      - run: rustup toolchain install stable --profile minimal
+      - run: cargo build --locked
+
+      - name: Starter rule
+        run: target/debug/tacit eval
+        env:
+          TYPESAFE_API_KEY: ${{ secrets.TYPESAFE_API_KEY }}
+      - name: Sample app
+        if: ${{ !cancelled() }}
+        run: ../../target/debug/tacit eval
+        working-directory: samples/orders-api
+        env:
+          TYPESAFE_API_KEY: ${{ secrets.TYPESAFE_API_KEY }}

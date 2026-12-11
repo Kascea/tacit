@@ -21,6 +21,8 @@ pub struct Candidate {
     pub rule: String,
     /// Relative to the project root, with `/` separators.
     pub file: String,
+    /// The function or type this is or sits in. Not sent to the model.
+    pub name: Option<String>,
     /// What the report points at.
     pub range: Range,
     /// First and last line that count as "this code changed" for `--changed`.

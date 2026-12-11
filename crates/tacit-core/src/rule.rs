@@ -48,6 +48,9 @@ pub enum Expect {
 #[serde(deny_unknown_fields)]
 pub struct Example {
     pub file: PathBuf,
+    /// The function or type the label is about. Without it, the whole file.
+    #[serde(rename = "in")]
+    pub within: Option<String>,
     pub expect: Expect,
 }
 

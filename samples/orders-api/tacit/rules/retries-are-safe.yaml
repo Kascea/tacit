@@ -1,0 +1,10 @@
+id: retries-are-safe
+question: 'Does the loop in `match` retry a charge, order or other change without an idempotency key?'
+message: 'This retry may repeat something that is not safe to repeat'
+languages: [csharp]
+match:
+  any: [{ kind: for_statement }, { kind: while_statement }, { kind: do_statement }]
+  has: { kind: catch_clause, stopBy: end }
+examples:
+  - { file: ../../src/OrdersApi/Infrastructure/PaymentGateway.cs, in: CaptureAsync, expect: report }
+  - { file: ../../src/OrdersApi/Infrastructure/PaymentGateway.cs, in: RefundAsync, expect: pass }

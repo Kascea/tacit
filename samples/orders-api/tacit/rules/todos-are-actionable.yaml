@@ -1,0 +1,9 @@
+id: todos-are-actionable
+question: 'Is the TODO in `code` too vague for someone else to know what to do and why?'
+message: 'This TODO may not say enough for someone else to act on it'
+check: match
+languages: [csharp]
+match: { kind: comment, regex: 'TODO' }
+examples:
+  - { file: ../../src/OrdersApi/Services/ShippingCalculator.cs, in: ShippingCost, expect: report }
+  - { file: ../../src/OrdersApi/Services/OrderService.cs, in: ShipAsync, expect: pass }

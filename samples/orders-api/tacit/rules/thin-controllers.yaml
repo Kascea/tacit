@@ -1,0 +1,8 @@
+id: thin-controllers
+question: 'Does the controller action in `code` apply business rules itself, instead of only checking the request, calling a service and returning the result?'
+message: 'This action may contain business logic that belongs in a service'
+languages: [csharp]
+files: ['**/Controllers/*Controller.cs']
+examples:
+  - { file: ../../src/OrdersApi/Controllers/OrdersController.cs, in: GetQuote, expect: report }
+  - { file: ../../src/OrdersApi/Controllers/OrdersController.cs, in: Place, expect: pass }

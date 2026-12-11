@@ -103,6 +103,7 @@ fn whole_file(rule: &Rule, file: &str, source: &str) -> Option<Candidate> {
     Some(Candidate {
         rule: rule.id.clone(),
         file: file.to_string(),
+        name: None,
         range: first_line(start, source),
         lines: (1, source.lines().count()),
         state: json!({ "code": source }),
@@ -117,6 +118,7 @@ fn one_function(rule: &Rule, file: &str, source: &str, node: &SyntaxNode) -> Opt
     let mut candidate = Candidate {
         rule: rule.id.clone(),
         file: file.to_string(),
+        name: name_of(node),
         range: highlight(node),
         lines: (node.start_pos().line() + 1, node.end_pos().line() + 1),
         state: json!({ "code": node.text() }),
@@ -136,6 +138,7 @@ fn around_match(rule: &Rule, file: &str, source: &str, matched: &SyntaxNode) -> 
         Check::Match => Candidate {
             rule: rule.id.clone(),
             file: file.to_string(),
+            name: None,
             range: highlight(matched),
             lines,
             state: json!({ "code": matched.text() }),
@@ -157,6 +160,11 @@ fn around_match(rule: &Rule, file: &str, source: &str, matched: &SyntaxNode) -> 
         candidate.range = highlight(matched);
         candidate.lines = lines;
     }
+    // Not only declarations have a name: in C#, `task.Result` is named `Result`.
+    let function = std::iter::once(matched.clone())
+        .chain(matched.ancestors())
+        .find(is_function);
+    candidate.name = name_of(function.as_ref().unwrap_or(matched));
     Some(candidate)
 }
 
@@ -170,6 +178,10 @@ fn relative_to_root(root: &Path, path: &Path) -> Result<String> {
     let parts: Option<Vec<&str>> = relative.iter().map(|part| part.to_str()).collect();
     let parts = parts.with_context(|| format!("{} is not valid UTF-8", path.display()))?;
     Ok(parts.join("/"))
+}
+
+fn name_of(node: &SyntaxNode) -> Option<String> {
+    Some(node.field("name")?.text().into_owned())
 }
 
 /// Point at the name of a declaration, or else at the first line of the node.
@@ -388,6 +400,7 @@ mod tests {
         let found = find(&format!("{rule}function"), "a.py", source);
         assert_eq!(found.len(), 1);
         assert_eq!(found[0].lines, (3, 4));
+        assert_eq!(found[0].name.as_deref(), Some("f"));
         let state = &found[0].state;
         assert_eq!(state["comment"], "# Doc.");
         assert_eq!(state["match"], "if a:\n        return 1");

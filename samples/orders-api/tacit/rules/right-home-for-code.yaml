@@ -1,0 +1,9 @@
+id: right-home-for-code
+question: 'The Domain folder is only for business concepts and rules, with no network, file or database access. Does `code` belong in another folder?'
+message: 'This file may belong in another folder'
+check: file
+languages: [csharp]
+files: ['**/Domain/**']
+examples:
+  - { file: ../../src/OrdersApi/Domain/InvoiceUploader.cs, expect: report }
+  - { file: ../../src/OrdersApi/Domain/Order.cs, expect: pass }

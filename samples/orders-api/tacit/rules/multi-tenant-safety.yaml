@@ -1,0 +1,9 @@
+id: multi-tenant-safety
+question: 'Each order and customer belongs to one tenant, and nothing adds a tenant filter automatically. Can the query in `code` return rows of any tenant?'
+message: 'This query may reach another tenant''s data'
+languages: [csharp]
+files: ['**/Persistence/*Repository.cs']
+match: { kind: invocation_expression, regex: '^db\.\w+\s*\.(Include|Where|First|Single|Find|OrderBy)[^;]*Async\([^;]*$' }
+examples:
+  - { file: ../../src/OrdersApi/Infrastructure/Persistence/OrderRepository.cs, in: FindAsync, expect: report }
+  - { file: ../../src/OrdersApi/Infrastructure/Persistence/CustomerRepository.cs, in: FindAsync, expect: pass }

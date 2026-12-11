@@ -1,0 +1,8 @@
+id: no-sensitive-data-in-logs
+question: 'Does the log message in `match` include personal data, a password or a token?'
+message: 'This log message may contain personal data or a secret'
+languages: [csharp]
+match: { kind: invocation_expression, regex: '^\w+\.Log(Trace|Debug|Information|Warning|Error|Critical)\(' }
+examples:
+  - { file: ../../src/OrdersApi/Controllers/CustomersController.cs, in: Create, expect: report }
+  - { file: ../../src/OrdersApi/Controllers/OrdersController.cs, in: Place, expect: pass }

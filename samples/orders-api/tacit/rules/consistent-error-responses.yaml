@@ -1,0 +1,8 @@
+id: consistent-error-responses
+question: 'This API reports every failure with an error status code, such as `NotFound()` or `Problem(...)`. Does `code` report a failure in another way?'
+message: 'This error may not have the same shape as the rest of the API'
+languages: [csharp]
+files: ['**/Controllers/*Controller.cs']
+examples:
+  - { file: ../../src/OrdersApi/Controllers/RefundsController.cs, in: Refund, expect: report }
+  - { file: ../../src/OrdersApi/Controllers/RefundsController.cs, in: GetRefund, expect: pass }
