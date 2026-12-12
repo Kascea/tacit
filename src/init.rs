@@ -4,12 +4,11 @@ use std::fs;
 use std::path::Path;
 
 use anyhow::{Context, Result, bail};
+use tacit::config::Service;
 use tacit::project::FILE_NAME;
 
-const STARTER: &str = "\
-# yaml-language-server: $schema=https://raw.githubusercontent.com/Kascea/tacit/main/tacit.schema.json
-# Settings, then the rules. Paths are relative to this folder.
-model: jev-1.13.0 # always pinned, never \"latest\"
+/// The settings, which depend on the provider, come before this.
+const STARTER_RULES: &str = "\
 maxCostUsd: 0.50 # stop before a run would cost more
 
 # A rule without `files` or `languages` applies to every text file in the repo.
@@ -30,12 +29,26 @@ rules:
 /// Lines the folder's .gitignore needs: the answers cache, and the API key.
 const IGNORED: [&str; 2] = [".tacit/", ".env"];
 
-pub fn run(dir: &Path) -> Result<()> {
+/// The starter tacit.yaml for `provider`.
+fn starter(provider: Service) -> String {
+    format!(
+        "# yaml-language-server: $schema=https://raw.githubusercontent.com/Kascea/tacit/main/tacit.schema.json\n\
+         # Settings, then the rules. Paths are relative to this folder.\n\
+         provider: {provider} # typesafe, cloudflare or foundry\n\
+         model: {} # {}\n\
+         {STARTER_RULES}",
+        provider.starter_model(),
+        provider.model_hint(),
+    )
+}
+
+pub fn run(dir: &Path, provider: Service) -> Result<()> {
     let path = dir.join(FILE_NAME);
     if path.exists() {
         bail!("{} already exists", path.display());
     }
-    fs::write(&path, STARTER).with_context(|| format!("cannot write {}", path.display()))?;
+    fs::write(&path, starter(provider))
+        .with_context(|| format!("cannot write {}", path.display()))?;
     println!("Created {FILE_NAME}");
 
     let gitignore = dir.join(".gitignore");
@@ -69,11 +82,17 @@ pub fn run(dir: &Path) -> Result<()> {
         );
     }
 
-    println!(
-        "\nNext:\n  \
-         1. Put your key in .env:  TYPESAFE_API_KEY=...\n  \
-         2. Run:                   tacit"
-    );
+    let mut next = String::from("\nNext:\n  1. Put these in .env:\n");
+    for name in provider.env_vars() {
+        next.push_str(&format!("       {name}=...\n"));
+    }
+    if provider == Service::Foundry {
+        next.push_str(&format!(
+            "     and set `model` in {FILE_NAME} to the name of your Microsoft-Decision deployment\n"
+        ));
+    }
+    next.push_str("  2. Run: tacit check");
+    println!("{next}");
     Ok(())
 }
 
@@ -86,20 +105,32 @@ mod tests {
     fn starter_loads_and_gitignore_is_updated() {
         let dir = tempfile::tempdir().unwrap();
         fs::write(dir.path().join(".gitignore"), "/target").unwrap();
-        run(dir.path()).unwrap();
+        run(dir.path(), Service::Typesafe).unwrap();
 
         let project = Project::load(&dir.path().join(FILE_NAME)).unwrap();
         assert_eq!(project.rules.len(), 1);
+        assert_eq!(project.config.provider, Service::Typesafe);
         let gitignore = fs::read_to_string(dir.path().join(".gitignore")).unwrap();
         assert_eq!(gitignore, "/target\n.tacit/\n.env\n");
 
         // Never overwrites, and the .gitignore lines are not added twice.
-        assert!(run(dir.path()).is_err());
+        assert!(run(dir.path(), Service::Typesafe).is_err());
         fs::remove_file(dir.path().join(FILE_NAME)).unwrap();
-        run(dir.path()).unwrap();
+        run(dir.path(), Service::Typesafe).unwrap();
         assert_eq!(
             fs::read_to_string(dir.path().join(".gitignore")).unwrap(),
             gitignore
         );
+    }
+
+    #[test]
+    fn every_provider_gets_a_starter_that_loads() {
+        for provider in Service::ALL {
+            let dir = tempfile::tempdir().unwrap();
+            run(dir.path(), provider).unwrap();
+            let project = Project::load(&dir.path().join(FILE_NAME)).unwrap();
+            assert_eq!(project.config.provider, provider);
+            assert_eq!(project.config.model, provider.starter_model());
+        }
     }
 }

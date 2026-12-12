@@ -13,7 +13,7 @@ use tacit::finder::{find_candidates, lines_of};
 use tacit::provider::Provider;
 use tacit::rule::{Example, Expect, Rule};
 use tacit::run::{NotJudged, Verdict, judge};
-use tacit::typesafe::TypeSafe;
+use tacit::systemone::SystemOne;
 
 /// Exit codes: 0 = every label holds, 1 = the model disagrees with a label,
 /// 2 = some label could not be checked.
@@ -23,6 +23,7 @@ pub fn run(
     mut rules: Vec<Rule>,
     only: &[String],
     replay: bool,
+    cache: &Cache,
     other_projects: &[PathBuf],
 ) -> Result<ExitCode> {
     for id in only {
@@ -55,13 +56,13 @@ pub fn run(
     let provider = if replay {
         None
     } else {
-        Some(TypeSafe::from_env(&config.model, config.long_context)?)
+        Some(SystemOne::from_env(config)?)
     };
     let report = judge(
         &rules,
         &candidates,
-        &config.model,
-        &Cache::new(root.join(&config.cache)),
+        &config.model_id(),
+        cache,
         provider.as_ref().map(|provider| provider as &dyn Provider),
         config.max_cost_usd,
     )?;
@@ -99,7 +100,7 @@ pub fn run(
         "\n{} of {} labels hold, {wrong} wrong, {unchecked} not checked · {} · {}",
         labels.len() - wrong - unchecked,
         labels.len(),
-        config.model,
+        config.model_id(),
         crate::output::cost(&report),
     );
     Ok(match (wrong, unchecked) {

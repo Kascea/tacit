@@ -50,6 +50,9 @@ impl Judgment {
 
 pub struct Cache {
     dir: PathBuf,
+    /// Whether cached judgments are used. Without, every question is asked
+    /// again and the new answers replace the old.
+    read: bool,
 }
 
 /// Identifies a judgment by everything that can change the answer.
@@ -64,7 +67,15 @@ pub fn key(model: &str, question: &str, state: &Value) -> String {
 
 impl Cache {
     pub fn new(dir: PathBuf) -> Self {
-        Self { dir }
+        Self { dir, read: true }
+    }
+
+    /// Ignore cached judgments, but still save new ones (`--no-cache`).
+    pub fn without_reads(self) -> Self {
+        Self {
+            read: false,
+            ..self
+        }
     }
 
     fn path(&self, key: &str) -> PathBuf {
@@ -72,6 +83,9 @@ impl Cache {
     }
 
     pub fn get(&self, key: &str) -> Result<Option<Judgment>> {
+        if !self.read {
+            return Ok(None);
+        }
         let path = self.path(key);
         match std::fs::read(&path) {
             Ok(bytes) => serde_json::from_slice(&bytes)
@@ -125,7 +139,18 @@ mod tests {
         let judgment = Judgment::new("m", "q", &Answer::Choice(lines.clone()));
         cache.put(&key, &judgment).unwrap();
         let read = cache.get(&key).unwrap().unwrap();
-        assert_eq!(read.answer(), Some(Answer::Choice(lines)));
+        assert_eq!(read.answer(), Some(Answer::Choice(lines.clone())));
+
+        // Without reads nothing is found, but new judgments are still saved.
+        let fresh = Cache::new(dir.path().join("judgments")).without_reads();
+        assert_eq!(fresh.get(&key).unwrap(), None);
+        fresh
+            .put(&key, &Judgment::new("m", "q", &Answer::Noul(0.2)))
+            .unwrap();
+        assert_eq!(
+            cache.get(&key).unwrap().unwrap().answer(),
+            Some(Answer::Noul(0.2))
+        );
     }
 
     #[test]

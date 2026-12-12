@@ -10,11 +10,12 @@ use anyhow::{Result, bail};
 use clap::{Parser, Subcommand};
 use tacit::cache::Cache;
 use tacit::changed::ChangedLines;
+use tacit::config::Service;
 use tacit::finder::find_candidates;
 use tacit::project::{FILE_NAME, Project};
 use tacit::provider::Provider;
 use tacit::run::{Outcome, judge};
-use tacit::typesafe::TypeSafe;
+use tacit::systemone::SystemOne;
 
 use output::Summary;
 
@@ -29,7 +30,11 @@ struct Args {
 #[derive(Subcommand)]
 enum Command {
     /// Create a starter tacit.yaml in the current folder
-    Init,
+    Init {
+        /// Who serves the model: typesafe, cloudflare or foundry
+        #[arg(long, value_name = "NAME")]
+        provider: Service,
+    },
     /// Check code against the rules
     Check(CheckArgs),
     /// Check rules against their labeled examples
@@ -49,12 +54,20 @@ struct ProjectArgs {
     config: Option<PathBuf>,
 
     /// Judge from the cache only; needs no API key
-    #[arg(long)]
+    #[arg(long, conflicts_with = "no_cache")]
     replay: bool,
+
+    /// Ask the model again instead of using cached judgments; the new answers replace them
+    #[arg(long)]
+    no_cache: bool,
 
     /// Spend at most this much on model calls
     #[arg(long, value_name = "USD")]
     max_cost_usd: Option<f64>,
+
+    /// Use another provider than the config: typesafe, cloudflare or foundry
+    #[arg(long, value_name = "NAME")]
+    provider: Option<Service>,
 
     /// Use another model than the config
     #[arg(long)]
@@ -106,16 +119,17 @@ fn main() -> ExitCode {
         }
     };
     let result = match &Args::parse().command {
-        Command::Init => init::run(&cwd).map(|()| ExitCode::SUCCESS),
+        Command::Init { provider } => init::run(&cwd, *provider).map(|()| ExitCode::SUCCESS),
         Command::Check(args) => check(args, &cwd),
-        Command::Eval { rules, project } => load(project, &cwd).and_then(|(project, replay)| {
+        Command::Eval { rules, project } => load(project, &cwd).and_then(|(loaded, replay)| {
             let Project {
                 root,
                 config,
                 rules: all,
                 other_projects,
-            } = project;
-            eval::run(&root, &config, all, rules, replay, &other_projects)
+            } = loaded;
+            let cache = cache(project, &root, &config.cache);
+            eval::run(&root, &config, all, rules, replay, &cache, &other_projects)
         }),
     };
     match result {
@@ -127,13 +141,23 @@ fn main() -> ExitCode {
     }
 }
 
-/// Read TYPESAFE_API_KEY and the like from the nearest .env, here or in a
+/// Read the provider's API key and the like from the nearest .env, here or in a
 /// folder above. Variables already set, as in CI, win over the file.
 fn load_dotenv() {
     match dotenvy::dotenv() {
         Ok(_) => {}
         Err(error) if error.not_found() => {}
         Err(error) => eprintln!("tacit: warning: .env was not read: {error}"),
+    }
+}
+
+/// Where judgments are cached, honoring `--no-cache`.
+fn cache(args: &ProjectArgs, root: &Path, dir: &Path) -> Cache {
+    let cache = Cache::new(root.join(dir));
+    if args.no_cache {
+        cache.without_reads()
+    } else {
+        cache
     }
 }
 
@@ -144,6 +168,9 @@ fn load(args: &ProjectArgs, cwd: &Path) -> Result<(Project, bool)> {
         Some(path) => Project::load(path)?,
         None => Project::find(cwd)?,
     };
+    if let Some(provider) = args.provider {
+        project.config.provider = provider;
+    }
     if let Some(model) = &args.model {
         project.config.model = model.clone();
     }
@@ -190,13 +217,14 @@ fn check(args: &CheckArgs, cwd: &Path) -> Result<ExitCode> {
     let provider = if replay || candidates.is_empty() {
         None
     } else {
-        Some(TypeSafe::from_env(&config.model, config.long_context)?)
+        Some(SystemOne::from_env(&config)?)
     };
+    let model = config.model_id();
     let report = judge(
         &rules,
         &candidates,
-        &config.model,
-        &Cache::new(root.join(&config.cache)),
+        &model,
+        &cache(&args.project, &root, &config.cache),
         provider.as_ref().map(|provider| provider as &dyn Provider),
         config.max_cost_usd,
     )?;
@@ -209,7 +237,7 @@ fn check(args: &CheckArgs, cwd: &Path) -> Result<ExitCode> {
         let summary = Summary {
             files: found.files_scanned,
             rules: rules.len(),
-            model: &config.model,
+            model: &model,
             elapsed: started.elapsed(),
             skipped: &found.skipped,
             coverage: args.coverage,

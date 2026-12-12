@@ -4,7 +4,7 @@
 
 use std::process::Command;
 
-const SETTINGS: &str = "model: jev-1.13.0\n";
+const SETTINGS: &str = "provider: typesafe\nmodel: jev-1.13.0\n";
 
 struct Run {
     code: Option<i32>,
@@ -60,10 +60,10 @@ fn fails_with(run: &Run, expected: &[&str]) {
 #[test]
 fn mistakes_in_the_yaml_are_shown_at_their_line() {
     for (rule, expected) in [
-        ("", &["line 3 column 5: missing field `question`"][..]),
+        ("", &["line 4 column 5: missing field `question`"][..]),
         (
             "    question: Q?\n    severty: error\n",
-            &["line 5 column 5: unknown field `severty`", "severity"],
+            &["line 6 column 5: unknown field `severty`", "severity"],
         ),
         (
             "    question: Q?\n    check: everything\n",
@@ -71,11 +71,11 @@ fn mistakes_in_the_yaml_are_shown_at_their_line() {
         ),
         (
             "    question: Q?\n    report: high\n",
-            &["line 5 column 13"],
+            &["line 6 column 13"],
         ),
         (
             "    question: Does `x` do: this?\n",
-            &["line 4 column 26", "--> tacit.yaml:4:26"],
+            &["line 5 column 26", "--> tacit.yaml:5:26"],
         ),
         (
             "    question: Q?\n    languages: [python]\n    match: { knd: if_statement }\n",
@@ -122,12 +122,32 @@ fn mistakes_across_fields_name_the_rule() {
 fn settings_are_checked_too() {
     let rules = "rules:\n  - id: a\n    question: Q?\n";
     for (settings, expected) in [
-        ("model: jev-latest\n", "is a moving alias"),
         (
-            "model: jev-1.13.0\nmaxCostUsd: -1\n",
+            "provider: typesafe\nmodel: jev-latest\n",
+            "is a moving alias",
+        ),
+        (
+            "provider: typesafe\nmodel: jev-1.13.0\nmaxCostUsd: -1\n",
             "`maxCostUsd` must be zero or more",
         ),
-        ("model: jev-1.13.0\nbudget: 1\n", "unknown field `budget`"),
+        (
+            "provider: typesafe\nmodel: jev-1.13.0\nbudget: 1\n",
+            "unknown field `budget`",
+        ),
+        // There is no default provider.
+        (
+            "model: jev-1.13.0\n",
+            "tacit.yaml needs `provider`, which serves the model: typesafe, cloudflare or foundry",
+        ),
+        ("provider: openai\nmodel: gpt\n", "unknown variant `openai`"),
+        (
+            "provider: cloudflare\nmodel: jev-1.13.0\n",
+            "cloudflare has no decision model \"jev-1.13.0\"; use one of clef, clef-2, clef-flash, clef-omni",
+        ),
+        (
+            "provider: foundry\nmodel: my-decision\nlongContext: true\n",
+            "`longContext` is only for provider typesafe",
+        ),
     ] {
         let yaml = format!("{settings}{rules}");
         fails_with(&tacit(&[("tacit.yaml", &yaml)]), &[expected]);

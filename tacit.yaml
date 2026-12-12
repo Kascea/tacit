@@ -1,5 +1,6 @@
 # yaml-language-server: $schema=https://raw.githubusercontent.com/Kascea/tacit/main/tacit.schema.json
 # Settings, then the rules. Paths are relative to this folder.
+provider: typesafe # typesafe, cloudflare or foundry
 model: jev-1.13.0 # always pinned, never "latest"
 maxCostUsd: 0.50 # stop before a run would cost more
 

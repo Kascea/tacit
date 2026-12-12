@@ -7,12 +7,13 @@ use anyhow::{Context, Result, anyhow, bail};
 use ignore::WalkBuilder;
 use serde::Deserialize;
 
-use crate::config::{Config, DEFAULT_MAX_COST_USD, Privacy};
+use crate::config::{Config, DEFAULT_MAX_COST_USD, Privacy, Service};
 use crate::rule::{Rule, RuleSpec};
 
 pub const FILE_NAME: &str = "tacit.yaml";
 
 const MINIMAL_EXAMPLE: &str = "\
+provider: typesafe  # or cloudflare, or foundry
 model: jev-1.13.0
 rules:
   - id: swallowed-errors
@@ -31,6 +32,7 @@ pub struct Project {
 #[derive(Default, Deserialize)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 struct File {
+    provider: Option<Service>,
     model: Option<String>,
     max_cost_usd: Option<f64>,
     long_context: Option<bool>,
@@ -84,7 +86,14 @@ impl Project {
         let model = top.model.with_context(|| {
             format!("{FILE_NAME} needs `model`. A minimal one:\n\n{MINIMAL_EXAMPLE}")
         })?;
+        let provider = top.provider.with_context(|| {
+            format!(
+                "{FILE_NAME} needs `provider`, which serves the model: {}. A minimal one:\n\n{MINIMAL_EXAMPLE}",
+                Service::choices()
+            )
+        })?;
         let config = Config {
+            provider,
             model,
             max_cost_usd: top.max_cost_usd.unwrap_or(DEFAULT_MAX_COST_USD),
             long_context: top.long_context.unwrap_or(false),
@@ -120,6 +129,7 @@ impl Project {
                 continue;
             }
             for (name, set) in [
+                ("provider", file.provider.is_some()),
                 ("maxCostUsd", file.max_cost_usd.is_some()),
                 ("longContext", file.long_context.is_some()),
                 ("privacy", file.privacy.is_some()),

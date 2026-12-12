@@ -60,13 +60,37 @@ Use the [GitHub Action](#github-actions) on GitHub, and the install script in
 Start in your project's root folder:
 
 ```sh
-tacit init                                # writes a starter tacit.yaml, and adds .tacit/ and .env to .gitignore
-echo 'TYPESAFE_API_KEY=...' >> .env       # your TypeSafe API key
+tacit init --provider typesafe            # writes a starter tacit.yaml, and adds .tacit/ and .env to .gitignore
+echo 'TYPESAFE_API_KEY=...' >> .env       # your provider's key
 ```
 
-Tacit reads the key from the nearest `.env`, in the current folder or a folder above it. A
-`TYPESAFE_API_KEY` already set in the environment wins over the file, so CI keeps passing it from a
-secret and needs no `.env`.
+### Providers
+
+A provider serves the decision model. There is no default: `tacit.yaml` must name one, and
+`tacit init` asks for one. All three speak the same System One API, so a rule works unchanged with
+any of them; only the answers, the price and the largest file differ. Use `tacit eval` to compare
+them on your own rules before you switch.
+
+| `provider` | `model` | Environment | Price per million input tokens | Largest request |
+|---|---|---|---|---|
+| `typesafe` | TypeSafe's Jev, a pinned version such as `jev-1.13.0` | `TYPESAFE_API_KEY` | $0.042 | 64,000 tokens, or 262,000 with `longContext` |
+| `cloudflare` | Cloudflare's `clef`, `clef-2`, `clef-flash` or `clef-omni` | `CLOUDFLARE_API_TOKEN`, a token with Workers AI permission, and `CLOUDFLARE_ACCOUNT_ID` | $0.24 (`clef`, `clef-2`), $0.15 (`clef-omni`), $0.038 (`clef-flash`) | 65,536 tokens (`clef-flash` 24,576, `clef-omni` 64,000) |
+| `foundry` | the name of your Microsoft-Decision-1.1 deployment on Azure AI Foundry | `AZURE_FOUNDRY_ENDPOINT`, the resource endpoint from the deployment's page, and `AZURE_FOUNDRY_API_KEY` | $0.042 | 32,767 tokens |
+
+```yaml
+provider: cloudflare
+model: clef-2
+```
+
+`--provider` and `--model` on the command line override `tacit.yaml` for one run. Addresses and
+keys only come from the environment, never from `tacit.yaml`, so a pull request cannot send your
+key or your code anywhere else. When a variable the provider needs is missing, or the provider
+refuses the key, Tacit names the variable and exits with code 2 without judging anything.
+
+Tacit reads the variables from the nearest `.env`, in the current folder or a folder above it.
+Variables already set in the environment win over the file, so CI keeps passing them from secrets
+and needs no `.env`. Judgments are cached per provider and model, so switching never reuses
+another model's answers.
 
 Then run it anywhere in your project. Tacit uses the nearest `tacit.yaml` with settings, in the
 current folder or a folder above it:
@@ -76,11 +100,12 @@ tacit check                               # check everything
 tacit check src                           # check a directory
 tacit check --changed origin/main         # only code changed since a git ref
 tacit check --replay                      # cached judgments only, no API key
+tacit check --no-cache                    # ask the model again, ignoring cached judgments
 tacit check --coverage                    # also list every file that was not asked about, and why
 tacit eval                                # check the rules against their labeled examples
 ```
 
-A run sends each file a rule applies to to TypeSafe. List files that must never be sent under
+A run sends each file a rule applies to to the provider. List files that must never be sent under
 `privacy.exclude` in `tacit.yaml`.
 
 ### What a run does
@@ -97,9 +122,10 @@ A run sends each file a rule applies to to TypeSafe. List files that must never 
    was unsure about, for a person to look at. Each rule shows its id and message once, then every
    place it was found, with the line marked. The run ends with the tokens it used and their cost.
 
-A request holds at most 64,000 tokens (about 190 KB of code). Larger files are not sent: the run
-lists them as too large to judge, without failing. `longContext: true` raises the limit to 262,000
-tokens, but accuracy falls as the request grows, so prefer narrowing the rule with `files` or
+With TypeSafe a request holds at most 64,000 tokens (about 190 KB of code); other providers'
+limits are in [Providers](#providers). Larger files are not sent: the run lists them as too large
+to judge, without failing. With TypeSafe, `longContext: true` raises the limit to 262,000 tokens,
+but accuracy falls as the request grows, so prefer narrowing the rule with `files` or
 `check: function`.
 
 The output is the same everywhere. Colors are on in terminals and in CI; set `NO_COLOR=1` to turn
@@ -143,6 +169,9 @@ The action runs on Linux and macOS runners, and installs the Tacit version it is
 update Tacit, change `@v0.2.0`. `args` takes anything the command line does. Set
 `working-directory` if `tacit.yaml` is not at the root of the repository.
 
+With another provider, add its variables from [Providers](#providers) as secrets and pass each
+one under `env` the same way, such as `CLOUDFLARE_API_TOKEN` and `CLOUDFLARE_ACCOUNT_ID`.
+
 GitHub does not give secrets to pull requests from forks, so the job fails with exit code 2 there.
 
 ### Azure Pipelines
@@ -173,9 +202,10 @@ One file, `tacit.yaml`, holds the settings and the rules:
 
 ```yaml
 # yaml-language-server: $schema=https://raw.githubusercontent.com/Kascea/tacit/main/tacit.schema.json
+provider: typesafe                        # typesafe, cloudflare or foundry
 model: jev-1.13.0                         # always a pinned version
 maxCostUsd: 0.50                          # stop before a run would cost more
-longContext: false                        # true allows files up to 262,000 tokens
+longContext: false                        # typesafe only: true allows files up to 262,000 tokens
 privacy:
   exclude: ['**/secrets/**']              # never sent to a model
 
@@ -194,7 +224,7 @@ rules:
       - { file: src/WarehouseClient.cs, in: ReleaseAsync, expect: pass }
 ```
 
-`model` is required, and so are each rule's `id` and `question`. Phrase the
+`provider` and `model` are required, and so are each rule's `id` and `question`. Phrase the
 question so that "yes" means there is a problem. The first line lets editors with YAML support,
 such as VS Code with the Red Hat YAML extension, complete fields and flag mistakes as you type.
 
@@ -265,7 +295,9 @@ and the sample app. So a build fails when a planted mistake is no longer caught,
 code is reported. It needs a repository secret named `TYPESAFE_API_KEY`.
 
 The same question can score a few hundredths differently each time. Judgments are cached between
-builds, so only new or changed questions are asked again. Still, leave a clear gap between a rule's
+builds, so only new or changed questions are asked again. `--no-cache` asks every question again and saves
+the new answers over the old; to throw the cache away, delete `.tacit/judgments` (or the folder
+`cache` names in `tacit.yaml`). Still, leave a clear gap between a rule's
 `report` threshold and the scores of its examples.
 
 ## Working on Tacit

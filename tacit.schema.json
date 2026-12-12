@@ -5,9 +5,17 @@
   "description": "Tacit settings and rules. The top-level tacit.yaml has the settings; tacit.yaml files in subfolders only have rules for their folder.",
   "type": "object",
   "additionalProperties": false,
+  "dependencies": {
+    "model": ["provider"],
+    "provider": ["model"]
+  },
   "properties": {
+    "provider": {
+      "description": "Who serves the model; required, with no default. typesafe: TypeSafe's Jev, with TYPESAFE_API_KEY. cloudflare: Cloudflare's Clef models on Workers AI, with CLOUDFLARE_API_TOKEN and CLOUDFLARE_ACCOUNT_ID. foundry: Microsoft-Decision on Azure AI Foundry, with AZURE_FOUNDRY_ENDPOINT and AZURE_FOUNDRY_API_KEY. Top-level tacit.yaml only.",
+      "enum": ["typesafe", "cloudflare", "foundry"]
+    },
     "model": {
-      "description": "A pinned TypeSafe model version, such as jev-1.13.0; never an alias like \"latest\". It marks the top-level tacit.yaml; a subfolder whose tacit.yaml has one is a separate project.",
+      "description": "The model, for the provider. typesafe: a pinned version such as jev-1.13.0, never an alias like \"latest\". cloudflare: clef, clef-2, clef-flash or clef-omni. foundry: the name of your Microsoft-Decision deployment. It marks the top-level tacit.yaml; a subfolder whose tacit.yaml has one is a separate project.",
       "type": "string",
       "minLength": 1
     },
@@ -18,7 +26,7 @@
       "default": 0.5
     },
     "longContext": {
-      "description": "Allow requests of up to 262k tokens instead of 64k, at the same price per token, so larger files can be checked. Jev is slower and may be less accurate on very long input. Top-level tacit.yaml only.",
+      "description": "Provider typesafe only. Allow requests of up to 262k tokens instead of 64k, at the same price per token, so larger files can be checked. Jev is slower and may be less accurate on very long input. Top-level tacit.yaml only.",
       "type": "boolean",
       "default": false
     },
