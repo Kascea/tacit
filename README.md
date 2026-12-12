@@ -40,7 +40,7 @@ There is no Windows build yet.
 To install a particular version, or to install somewhere `sudo` is not needed:
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/Kascea/tacit/main/install.sh | sh -s -- v0.2.0
+curl -fsSL https://raw.githubusercontent.com/Kascea/tacit/main/install.sh | sh -s -- v0.3.0
 curl -fsSL https://raw.githubusercontent.com/Kascea/tacit/main/install.sh | TACIT_INSTALL_DIR=~/.local/bin sh
 ```
 
@@ -158,7 +158,7 @@ jobs:
       - uses: actions/checkout@v7
         with:
           fetch-depth: 0 # --changed needs the history
-      - uses: Kascea/tacit@v0.2.0
+      - uses: Kascea/tacit@v0.3.0
         with:
           args: --changed origin/${{ github.base_ref }} --deny-warnings
         env:
@@ -166,7 +166,7 @@ jobs:
 ```
 
 The action runs on Linux and macOS runners, and installs the Tacit version it is tagged with: to
-update Tacit, change `@v0.2.0`. `args` takes anything the command line does. Set
+update Tacit, change `@v0.3.0`. `args` takes anything the command line does. Set
 `working-directory` if `tacit.yaml` is not at the root of the repository.
 
 The action keeps judgments between runs in the GitHub Actions cache, so a run only pays for files
@@ -195,14 +195,14 @@ steps:
     fetchDepth: 0 # --changed needs the history
   - bash: |
       set -eo pipefail
-      curl -fsSL https://raw.githubusercontent.com/Kascea/tacit/main/install.sh | sh -s -- v0.2.0
+      curl -fsSL https://raw.githubusercontent.com/Kascea/tacit/main/install.sh | sh -s -- v0.3.0
       tacit check --changed "origin/${SYSTEM_PULLREQUEST_TARGETBRANCH#refs/heads/}" --deny-warnings
     displayName: Tacit
     env:
       TYPESAFE_API_KEY: $(TYPESAFE_API_KEY) # secret variables must be passed in by name
 ```
 
-The agent needs Linux or macOS. To update Tacit, change `v0.2.0`.
+The agent needs Linux or macOS. To update Tacit, change `v0.3.0`.
 
 ## Rules
 

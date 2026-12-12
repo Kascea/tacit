@@ -2,7 +2,7 @@
 # Installs Tacit from its GitHub releases:
 #
 #   curl -fsSL https://raw.githubusercontent.com/Kascea/tacit/main/install.sh | sh
-#   curl -fsSL https://raw.githubusercontent.com/Kascea/tacit/main/install.sh | sh -s -- v0.2.0
+#   curl -fsSL https://raw.githubusercontent.com/Kascea/tacit/main/install.sh | sh -s -- v0.3.0
 #
 # Without a version it installs the latest release. Set TACIT_INSTALL_DIR to
 # install somewhere other than /usr/local/bin.
