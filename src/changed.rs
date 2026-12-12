@@ -150,6 +150,7 @@ mod tests {
             range: Range { start: at, end: at },
             lines,
             state: serde_json::Value::Null,
+            focus: None,
         })
     }
 

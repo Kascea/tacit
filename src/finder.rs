@@ -152,6 +152,7 @@ fn whole_file(rule: &Rule, file: &str, source: &str) -> Option<Candidate> {
         lines: (1, source.lines().count().max(1)),
         first_line: 1,
         state: json!({ "code": source }),
+        focus: None,
     })
 }
 
@@ -166,6 +167,7 @@ fn one_function(rule: &Rule, file: &str, source: &str, node: &SyntaxNode) -> Can
         lines: (first_line, node.end_pos().line() + 1),
         first_line,
         state: json!({ "code": &source[start..node.range().end] }),
+        focus: None,
     }
 }
 
@@ -183,6 +185,7 @@ fn around_match(rule: &Rule, file: &str, source: &str, matched: &SyntaxNode) -> 
             lines,
             first_line: lines.0,
             state: json!({ "code": matched.text() }),
+            focus: None,
         },
         Check::File => whole_file(rule, file, source)?,
         Check::Function => {
@@ -194,7 +197,7 @@ fn around_match(rule: &Rule, file: &str, source: &str, matched: &SyntaxNode) -> 
         }
     };
     if rule.check != Check::Match {
-        candidate.state["match"] = matched.text().into();
+        candidate.focus = Some(matched.text().to_string());
         candidate.range = highlight(matched);
         candidate.lines = lines;
     }
@@ -447,8 +450,9 @@ mod tests {
         assert_eq!(found.len(), 1);
         assert_eq!(found[0].lines, (3, 4));
         assert_eq!(found[0].name.as_deref(), Some("f"));
+        assert_eq!(found[0].focus.as_deref(), Some("if a:\n        return 1"));
         let state = &found[0].state;
-        assert_eq!(state["match"], "if a:\n        return 1");
+        assert!(state.get("match").is_none());
         assert!(
             state["code"]
                 .as_str()

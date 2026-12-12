@@ -8,11 +8,13 @@ dotnet test                  # the app builds and its tests pass, mistakes inclu
 cargo install --path ../..   # once, and after changing Tacit itself
 
 tacit check                  # reads the key from ../../.env, sends this app's code to TypeSafe
+tacit eval                   # checks every rule against its two labeled places
 ```
 
 [tacit.yaml](tacit.yaml) holds the 29 rules, written the way a real project would write them. The
-table lists the mistake planted for each rule, and a nearby place that is fine. The answers are
-only in this README: a comment such as `// BAD` in the code would give the model the answer.
+table lists the mistake planted for each rule, and a nearby place that is fine. The same labels
+are the rules' `examples` in tacit.yaml, so `tacit eval` checks them; examples are never sent to the
+model. The answers are not in the code: a comment such as `// BAD` would give the model the answer.
 
 | Area | Rule | Should be reported | Should pass |
 |---|---|---|---|

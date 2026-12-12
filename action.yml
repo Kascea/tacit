@@ -8,6 +8,12 @@ inputs:
   working-directory:
     description: The directory to run in; Tacit uses the nearest tacit.yaml in it or above it
     default: .
+  cache:
+    description: 'Keep Tacit''s judgments between runs, so unchanged files are not asked about again. "false" asks about every file on every run'
+    default: 'true'
+  cache-path:
+    description: 'Where the judgments are, if `cache` in tacit.yaml moves them. Default: .tacit/judgments in working-directory'
+    default: ''
 
 runs:
   using: composite
@@ -21,6 +27,24 @@ runs:
       run: |
         version="$(sed -n 's/^version = "\(.*\)"$/\1/p' "$ACTION_PATH/Cargo.toml")"
         sh "$ACTION_PATH/install.sh" "$version"
+    # Restore and save are separate steps so judgments are saved even when
+    # Tacit fails the job, as it does when it finds errors: otherwise a pull
+    # request with findings would pay for every file again on every push.
+    # Saved caches cannot be changed, so each run saves a new one and the next
+    # starts from the newest. A pull request also starts from its base
+    # branch's cache, and its own is visible only to that pull request.
+    # Caches are stored by GitHub, not on the runner, so any runner of the
+    # repository can restore them; the key names the runner so that jobs
+    # running at once, as in a matrix, each save instead of colliding.
+    - name: Restore Tacit's judgments
+      if: inputs.cache == 'true'
+      uses: actions/cache/restore@v6
+      with:
+        path: ${{ inputs.cache-path || format('{0}/.tacit/judgments', inputs.working-directory) }}
+        key: tacit-judgments-${{ github.run_id }}-${{ github.run_attempt }}-${{ github.job }}-${{ runner.name }}
+        restore-keys: tacit-judgments-
+        # Judgments are plain JSON, the same on every operating system.
+        enableCrossOsArchive: true
     - name: Run Tacit
       shell: bash
       working-directory: ${{ inputs.working-directory }}
@@ -31,3 +55,12 @@ runs:
       run: |
         set -f # globs are for tacit, not the shell
         "$TACIT" check $TACIT_ARGS
+    - name: Save Tacit's judgments
+      # After a failed check too, but not when the run was cancelled or
+      # nothing was judged.
+      if: inputs.cache == 'true' && !cancelled() && hashFiles(format('{0}/**/*.json', inputs.cache-path || format('{0}/.tacit/judgments', inputs.working-directory))) != ''
+      uses: actions/cache/save@v6
+      with:
+        path: ${{ inputs.cache-path || format('{0}/.tacit/judgments', inputs.working-directory) }}
+        key: tacit-judgments-${{ github.run_id }}-${{ github.run_attempt }}-${{ github.job }}-${{ runner.name }}
+        enableCrossOsArchive: true

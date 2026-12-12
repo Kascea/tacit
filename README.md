@@ -169,6 +169,14 @@ The action runs on Linux and macOS runners, and installs the Tacit version it is
 update Tacit, change `@v0.2.0`. `args` takes anything the command line does. Set
 `working-directory` if `tacit.yaml` is not at the root of the repository.
 
+The action keeps judgments between runs in the GitHub Actions cache, so a run only pays for files
+that changed since the last one. A pull request starts from its base branch's judgments, and each
+push to it from the ones its last push saved. Judgments are saved even when Tacit fails the job, so
+findings do not make the next push ask about everything again. The cache is stored by GitHub, not
+on the runner, so any runner can use it, on Linux or macOS. Jobs that run at once, as in a matrix,
+each save their own, and the next run starts from the newest. Set `cache: false` to ask about every
+file on every run, and `cache-path` if `cache` in `tacit.yaml` moves the judgments.
+
 With another provider, add its variables from [Providers](#providers) as secrets and pass each
 one under `env` the same way, such as `CLOUDFLARE_API_TOKEN` and `CLOUDFLARE_ACCOUNT_ID`.
 
@@ -245,7 +253,8 @@ they are in.
 
 The question can refer to what the model is sent: `code`, `file` (its path), `language` (when
 Tacit knows it) and `match` (the matched spot, when `code` is larger). With a `match`, a finding
-stays within the matched code.
+stays within the matched code. The matched spot is sent with the question rather than with the
+code, so a file with many matches is still sent once for all of its rules.
 
 Tacit has no rules built in, and no code for any one rule: everything a rule does is in its YAML.
 `check: function` and `match` only narrow what is sent, for questions about one function or one

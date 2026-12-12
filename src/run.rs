@@ -157,7 +157,8 @@ pub fn judge(
     provider: Option<&dyn Provider>,
     max_cost_usd: f64,
 ) -> Result<Report> {
-    let question = |candidate: &Candidate| rule_of(rules, candidate).question.as_str();
+    let question =
+        |candidate: &Candidate| candidate.instructions(&rule_of(rules, candidate).question);
     let mut asker = Asker {
         cache,
         provider,
@@ -170,7 +171,7 @@ pub fn judge(
     let asks = candidates
         .iter()
         .map(|candidate| {
-            let instructions = question(candidate).to_string();
+            let instructions = question(candidate);
             Ask::new(
                 model,
                 candidate.state.clone(),
@@ -209,7 +210,7 @@ pub fn judge(
         .filter_map(|(index, candidate)| Some((index, Numbered::new(candidate)?)))
         .collect();
     let ask_where = |(index, numbered): &(usize, Numbered), within: Option<usize>| {
-        let question = numbered.where_question(question(&candidates[*index]), within);
+        let question = numbered.where_question(&question(&candidates[*index]), within);
         Ask::new(model, numbered.state.clone(), question)
     };
     let mut locate = |index: usize, numbered: &Numbered, probabilities: &BTreeMap<String, f64>| {
@@ -667,6 +668,7 @@ mod tests {
             lines: (1, 1),
             first_line: 1,
             state: json!({ "code": code }),
+            focus: None,
         }
     }
 
@@ -800,10 +802,30 @@ mod tests {
         // PROBLEM is on line 21, but the rule asked about lines 15 to 18.
         let mut piece = long_candidate(30, 21);
         piece.lines = (15, 18);
-        piece.state["match"] = "step15();".into();
+        piece.focus = Some("step15();".into());
         let (_, findings) = run(&[piece], &cache, Some(&fake), 1.0);
         let line = findings[0].range.start.line;
         assert!((15..=18).contains(&line), "line {line}");
+    }
+
+    #[test]
+    fn matches_in_one_file_send_the_file_once() {
+        let dir = tempfile::tempdir().unwrap();
+        let cache = Cache::new(dir.path().into());
+        let fake = Fake::new(0.05);
+        let pieces: Vec<Candidate> = ["first();", "second();"]
+            .into_iter()
+            .map(|matched| Candidate {
+                focus: Some(matched.into()),
+                ..candidate("a", "first();\nsecond();")
+            })
+            .collect();
+        run(&pieces, &cache, Some(&fake), 1.0);
+        assert_eq!(fake.calls.load(Ordering::Relaxed), 1);
+        assert_eq!(
+            pieces[1].instructions("Is `match` slow?"),
+            "`match` is this part of `code`:\nsecond();\n\nIs `match` slow?"
+        );
     }
 
     #[test]
