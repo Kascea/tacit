@@ -57,11 +57,21 @@ Use the [GitHub Action](#github-actions) on GitHub, and the install script in
 
 ## Run
 
-Run it anywhere in your project. Tacit uses the nearest `tacit.yaml` with settings, in the current
-folder or a folder above it:
+Start in your project's root folder:
 
 ```sh
-export TYPESAFE_API_KEY=...
+tacit init                                # writes a starter tacit.yaml, and adds .tacit/ and .env to .gitignore
+echo 'TYPESAFE_API_KEY=...' >> .env       # your TypeSafe API key
+```
+
+Tacit reads the key from the nearest `.env`, in the current folder or a folder above it. A
+`TYPESAFE_API_KEY` already set in the environment wins over the file, so CI keeps passing it from a
+secret and needs no `.env`.
+
+Then run it anywhere in your project. Tacit uses the nearest `tacit.yaml` with settings, in the
+current folder or a folder above it:
+
+```sh
 tacit                                     # check everything
 tacit src                                 # check a directory
 tacit --changed origin/main               # only code changed since a git ref
@@ -210,7 +220,7 @@ Tacit has no rules built in, and no code for any one rule: everything a rule doe
 `check: function` and `match` only narrow what is sent, for questions about one function or one
 spot. They need a language Tacit can parse.
 
-[samples/orders-api](samples/orders-api) is an ASP.NET Core app with 28 rules to try.
+[samples/orders-api](samples/orders-api) is an ASP.NET Core app with 29 rules to try.
 
 ### Rules for one folder
 

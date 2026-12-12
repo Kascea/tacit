@@ -65,7 +65,7 @@ impl Project {
                 nearest.display()
             ),
             None => bail!(
-                "there is no tacit.yaml in {} or any folder above it. A minimal one:\n\n{MINIMAL_EXAMPLE}",
+                "there is no tacit.yaml in {} or any folder above it. Run `tacit init` to create one, or write a minimal one:\n\n{MINIMAL_EXAMPLE}",
                 dir.display()
             ),
         }

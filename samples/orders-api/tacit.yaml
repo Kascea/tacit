@@ -43,6 +43,13 @@ rules:
     languages: [csharp]
     files: ['**/Controllers/*Controller.cs']
 
+  - id: dependencies-are-injected
+    question: 'In this project, services, repositories, clients and email senders are registered in `Program.cs` and passed in through the constructor. Does `code` create one of them itself with `new`?'
+    message: 'This creates its own dependency instead of taking it from the constructor'
+    check: function
+    languages: [csharp]
+    files: ['**/Services/*.cs', '**/Controllers/*.cs']
+
   - id: disposal-is-clear
     question: 'Is the resource created in `match` left undisposed when `code` finishes or throws?'
     message: 'This resource may never be disposed'

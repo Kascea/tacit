@@ -57,7 +57,7 @@ impl TypeSafe {
         let key = std::env::var("TYPESAFE_API_KEY")
             .ok()
             .filter(|key| !key.trim().is_empty())
-            .context("TYPESAFE_API_KEY is not set (use --replay to judge from the cache only)")?;
+            .context("TYPESAFE_API_KEY is not set: put it in a .env file or the environment (in CI, from a secret), or use --replay to judge from the cache only")?;
         // Deliberately not a config setting: a pull request could use it
         // to send the API key and the code to another server.
         let base_url =

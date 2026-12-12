@@ -1,4 +1,5 @@
 mod eval;
+mod init;
 mod output;
 
 use std::path::PathBuf;
@@ -29,7 +30,7 @@ struct Args {
     #[arg(default_value = ".")]
     paths: Vec<PathBuf>,
 
-    /// The top-level tacit.yaml [default: the nearest one with `provider`, here or in a folder above]
+    /// The top-level tacit.yaml [default: the nearest one with `model`, here or in a folder above]
     #[arg(short, long, global = true)]
     config: Option<PathBuf>,
 
@@ -72,6 +73,8 @@ struct Args {
 
 #[derive(Subcommand)]
 enum Command {
+    /// Create a starter tacit.yaml in the current folder
+    Init,
     /// Check rules against their labeled examples
     Eval {
         /// Only these rules
@@ -91,9 +94,24 @@ fn main() -> ExitCode {
     }
 }
 
+/// Read TYPESAFE_API_KEY and the like from the nearest .env, here or in a
+/// folder above. Variables already set, as in CI, win over the file.
+fn load_dotenv() {
+    match dotenvy::dotenv() {
+        Ok(_) => {}
+        Err(error) if error.not_found() => {}
+        Err(error) => eprintln!("tacit: warning: .env was not read: {error}"),
+    }
+}
+
 fn run(args: &Args) -> Result<ExitCode> {
     let started = Instant::now();
     let cwd = std::env::current_dir()?;
+    if let Some(Command::Init) = &args.command {
+        init::run(&cwd)?;
+        return Ok(ExitCode::SUCCESS);
+    }
+    load_dotenv();
     let Project {
         root,
         mut config,

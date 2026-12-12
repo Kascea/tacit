@@ -7,11 +7,10 @@ mistakes, so do not copy code from it.
 dotnet test                  # the app builds and its tests pass, mistakes included
 cargo build                  # once, from the repository root
 
-set -a; . ../../.env; set +a # TYPESAFE_API_KEY and TYPESAFE_BASE_URL
-../../target/debug/tacit     # from this folder; sends this app's code to TypeSafe
+../../target/debug/tacit     # from this folder; reads the key from ../../.env, sends this app's code to TypeSafe
 ```
 
-[tacit.yaml](tacit.yaml) holds the 28 rules, written the way a real project would write them. The
+[tacit.yaml](tacit.yaml) holds the 29 rules, written the way a real project would write them. The
 table lists the mistake planted for each rule, and a nearby place that is fine. The answers are
 only in this README: a comment such as `// BAD` in the code would give the model the answer.
 
@@ -41,6 +40,7 @@ only in this README: a comment such as `// BAD` in the code would give the model
 | Performance | `async-all-the-way` | `PricingService.TotalFor` | `PricingService.RatesForAsync` |
 | Performance | `disposal-is-clear` | `OrderReportService.ExportCsvAsync` | `OrderReportService.ExportSkusAsync` |
 | Conventions | `use-our-abstractions` | `OrderReportService.DeleteOldOrdersAsync` | `LocalFileStore.SaveAsync` |
+| Conventions | `dependencies-are-injected` | `CustomerService.CloseAccountAsync` | `CustomerService.GetCustomerAsync` |
 | Conventions | `domain-language` | `PurchaseItem` | `OrderLine` |
 | Conventions | `log-level-too-severe` | `CustomersController.Get` | `PaymentService.RefundAsync` |
 | Conventions | `log-level-too-mild` | `PaymentService.ChargeAsync` | `PaymentService.RefundAsync` |

@@ -20,3 +20,4 @@ serde-saphyr = "2.2"
 sha2 = "0.11"
 tempfile = "3"
 ureq = { version = "3.6", features = ["json"] }
+dotenvy = "0.15.7"

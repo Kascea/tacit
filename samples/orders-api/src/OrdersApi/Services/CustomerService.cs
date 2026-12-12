@@ -1,5 +1,6 @@
 using OrdersApi.Abstractions;
 using OrdersApi.Domain;
+using OrdersApi.Infrastructure;
 
 namespace OrdersApi.Services;
 
@@ -21,5 +22,12 @@ public class CustomerService(ICustomerRepository customers, IEmailSender email)
     {
         customer.Name = name.Trim();
         await customers.SaveAsync(customer);
+    }
+
+    public async Task CloseAccountAsync(Customer customer)
+    {
+        await customers.RemoveAsync(customer);
+        var mailer = new PickupFolderEmailSender(new LocalFileStore("outbox"));
+        await mailer.SendAsync(customer.Email, "Account closed", "Your account has been closed.");
     }
 }
