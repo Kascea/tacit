@@ -86,7 +86,7 @@ jobs:
       - uses: actions/checkout@v7
         with:
           fetch-depth: 0
-      - uses: Kascea/tacit@v0.4.0
+      - uses: Kascea/tacit@v0.5.0
         with:
           args: --changed origin/${{ github.base_ref }}
         env:

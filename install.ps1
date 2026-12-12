@@ -3,7 +3,7 @@
 #   irm https://raw.githubusercontent.com/Kascea/tacit/main/install.ps1 | iex
 #
 # Without a version it installs the latest release. Set TACIT_VERSION to
-# install a particular one, such as v0.4.0, and TACIT_INSTALL_DIR to install
+# install a particular one, such as v0.5.0, and TACIT_INSTALL_DIR to install
 # somewhere other than %LOCALAPPDATA%\Programs\tacit. It needs no
 # administrator rights, and adds the folder to your user PATH.
 
