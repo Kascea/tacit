@@ -77,12 +77,9 @@ pub struct Finding {
     pub file: String,
     /// The line the model pointed at, or the whole piece if it was not asked.
     pub range: Range,
-    /// How likely the model thinks the problem is on `range`, when it was
-    /// asked where.
-    pub range_score: Option<f64>,
-    /// Other lines the model also pointed at, with how likely each is.
-    pub also: Vec<(Range, f64)>,
-    /// How likely the model thinks the code breaks the rule at all.
+    /// Other lines the model also pointed at.
+    pub also: Vec<Range>,
+    /// How likely the model thinks the answer is yes.
     pub score: f64,
 }
 
@@ -106,9 +103,11 @@ impl Report {
             let Some(outcome) = decide(rule, verdict.score) else {
                 continue;
             };
-            let (range, range_score, also) = match verdict.located.split_first() {
-                Some(((range, p), rest)) => (*range, Some(*p), rest.to_vec()),
-                None => (candidate.range, None, Vec::new()),
+            let (range, also) = match verdict.located.split_first() {
+                Some(((range, _), rest)) => {
+                    (*range, rest.iter().map(|(range, _)| *range).collect())
+                }
+                None => (candidate.range, Vec::new()),
             };
             findings.push(Finding {
                 rule: rule.id.clone(),
@@ -116,7 +115,6 @@ impl Report {
                 message: rule.message.as_ref().unwrap_or(&rule.question).clone(),
                 file: candidate.file.clone(),
                 range,
-                range_score,
                 also,
                 score: verdict.score,
             });
@@ -509,7 +507,10 @@ impl Asker<'_> {
             }
         }
 
-        for ((_, questions), answers) in kept.iter().zip(ask_all(provider, &kept, self.max_parallelism)) {
+        for ((_, questions), answers) in
+            kept.iter()
+                .zip(ask_all(provider, &kept, self.max_parallelism))
+        {
             let answers = match answers {
                 Ok(answers) => answers,
                 Err(error) => {
@@ -689,7 +690,16 @@ mod tests {
     ) -> (Report, Vec<Finding>) {
         let rules = [rule("a"), rule("b")];
         let provider = fake.map(|fake| fake as &dyn Provider);
-        let report = judge(&rules, candidates, "fake-1", cache, provider, max_cost_usd, 10).unwrap();
+        let report = judge(
+            &rules,
+            candidates,
+            "fake-1",
+            cache,
+            provider,
+            max_cost_usd,
+            10,
+        )
+        .unwrap();
         let findings = report.findings(&rules, candidates);
         (report, findings)
     }

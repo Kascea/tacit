@@ -120,10 +120,7 @@ A run sends each file a rule applies to to the provider. List files that must ne
    location. In files over 255 lines it first picks a block of lines, then a line in it.
 4. **Report.** Findings are grouped by rule: errors first, then warnings, then the ones the model
    was unsure about, for a person to look at. Each rule shows its id and message once, then every
-   place it was found, with the line marked, and two percentages: `problem`, how likely the model
-   thinks the rule is broken, which decides error, warning or review; and `this line`, how likely
-   the problem is on that line rather than another. Other lines the model gave at least 20% are
-   listed after it. The run ends with the tokens it used and their cost.
+   place it was found, with the line marked. The run ends with the tokens it used and their cost.
 
 With TypeSafe a request holds at most 64,000 tokens (about 190 KB of code); other providers'
 limits are in [Providers](#providers). Larger files are not sent: the run lists them as too large
