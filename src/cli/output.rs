@@ -47,9 +47,9 @@ pub fn render(
     Ok(out + &summary_lines(findings, report, candidates, summary))
 }
 
-const WIDTH: usize = 80;
+pub(super) const WIDTH: usize = 80;
 
-fn rule_line(style: &Style) -> String {
+pub(super) fn rule_line(style: &Style) -> String {
     style.dim(&"─".repeat(WIDTH))
 }
 
@@ -169,12 +169,12 @@ fn ansi_supported() -> bool {
 
 /// Colors in a terminal, and in CI logs, which show colors but are not
 /// terminals. Never with NO_COLOR.
-struct Style {
+pub(super) struct Style {
     color: bool,
 }
 
 impl Style {
-    fn detect() -> Self {
+    pub(super) fn detect() -> Self {
         Self::new(std::io::stdout().is_terminal() && ansi_supported())
     }
 
@@ -185,7 +185,7 @@ impl Style {
         }
     }
 
-    fn paint(&self, code: &str, text: &str) -> String {
+    pub(super) fn paint(&self, code: &str, text: &str) -> String {
         if self.color {
             format!("\x1b[{code}m{text}\x1b[0m")
         } else {
@@ -193,7 +193,7 @@ impl Style {
         }
     }
 
-    fn dim(&self, text: &str) -> String {
+    pub(super) fn dim(&self, text: &str) -> String {
         self.paint("2", text)
     }
 }

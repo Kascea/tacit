@@ -4,6 +4,7 @@ pub mod check;
 pub mod eval;
 pub mod init;
 mod output;
+pub mod rules;
 
 use std::path::{Path, PathBuf};
 

@@ -34,6 +34,14 @@ enum Command {
         #[command(flatten)]
         project: ProjectArgs,
     },
+    /// List the rules, with each question and where it applies
+    Rules {
+        /// Only these rules
+        rules: Vec<String>,
+        /// The top-level tacit.yaml [default: the nearest one with `model`, here or in a folder above]
+        #[arg(short, long)]
+        config: Option<std::path::PathBuf>,
+    },
 }
 
 /// Exit codes: 0 = fine, 1 = findings that should fail the run, 2 = Tacit
@@ -61,6 +69,11 @@ fn main() -> ExitCode {
                 cli::eval::run(&root, &config, all, rules, replay, &cache, &other_projects)
             })
         }
+        Command::Rules { rules, config } => match config {
+            Some(path) => Project::load(path),
+            None => Project::find(&cwd),
+        }
+        .and_then(|project| cli::rules::run(&project.rules, rules)),
     };
     match result {
         Ok(code) => code,

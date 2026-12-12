@@ -70,8 +70,9 @@ pub struct RuleSpec {
     check: Check,
     files: Option<Vec<String>>,
     languages: Option<Vec<String>>,
+    /// Read as written, so `tacit rules` can show it; checked in `Rule::new`.
     #[serde(rename = "match")]
-    matches: Option<SerializableRule>,
+    matches: Option<serde_json::Value>,
     message: Option<String>,
     report: Option<f64>,
     escalate: Option<f64>,
@@ -101,6 +102,16 @@ pub struct Rule {
     pub escalate: f64,
     pub severity: Severity,
     pub examples: Vec<Example>,
+    /// Where the rule applies, as written, for `tacit rules` to show.
+    pub written: Written,
+}
+
+/// A rule's scope as written in tacit.yaml, before it is compiled.
+pub struct Written {
+    pub files: Option<Vec<String>>,
+    pub languages: Option<Vec<String>>,
+    /// The ast-grep rule, as written.
+    pub matches: Option<serde_json::Value>,
 }
 
 impl Rule {
@@ -136,6 +147,15 @@ impl Rule {
              `escalate` up to `report` need a person to look"
         );
 
+        let written = Written {
+            files: files.clone(),
+            languages: languages.clone(),
+            matches: matches.clone(),
+        };
+        let matches: Option<SerializableRule> = matches
+            .map(serde_json::from_value)
+            .transpose()
+            .map_err(|error| anyhow!("`match`: {error}"))?;
         let files = files.map(|globs| glob_set(&globs)).transpose()?;
         let languages: Option<Vec<SupportLang>> = languages
             .map(|names| names.iter().map(|name| language(name)).collect())
@@ -196,6 +216,7 @@ impl Rule {
             escalate,
             severity,
             examples,
+            written,
         })
     }
 

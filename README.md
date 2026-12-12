@@ -68,6 +68,8 @@ rules:
     severity: error
 ```
 
+Run `tacit rules` to list them, each with its question and where it applies.
+
 [tacit.schema.json](tacit.schema.json) lists every setting and rule field. For a working example with 29 rules, see [samples/orders-api](samples/orders-api).
 
 ## 5. Add it to CI (optional)
