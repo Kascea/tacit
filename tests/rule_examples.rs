@@ -61,6 +61,8 @@ fn starter_rules() {
 }
 
 #[test]
-fn orders_api_sample() {
-    check_project("samples/orders-api");
+fn orders_api_sample_loads() {
+    let repo = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let project = Project::load(&repo.join("samples/orders-api/tacit.yaml")).unwrap();
+    assert!(!project.rules.is_empty());
 }

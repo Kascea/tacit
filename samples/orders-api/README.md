@@ -9,12 +9,11 @@ cargo build                  # once, from the repository root
 
 set -a; . ../../.env; set +a # TYPESAFE_API_KEY and TYPESAFE_BASE_URL
 ../../target/debug/tacit     # from this folder; sends this app's code to TypeSafe
-../../target/debug/tacit eval # only the labeled places below, compared with their labels
 ```
 
-[tacit.yaml](tacit.yaml) holds the 28 rules. Each names a method or type that should be reported
-and one that should pass (`examples`). Those labels are only in tacit.yaml: a comment such as
-`// BAD` in the code would give the model the answer.
+[tacit.yaml](tacit.yaml) holds the 28 rules, written the way a real project would write them. The
+table lists the mistake planted for each rule, and a nearby place that is fine. The answers are
+only in this README: a comment such as `// BAD` in the code would give the model the answer.
 
 | Area | Rule | Should be reported | Should pass |
 |---|---|---|---|

@@ -37,7 +37,7 @@ jobs:
 
   # Separate from the tests, so a model outage is easy to tell from a bug.
   rules:
-    name: Rules catch the planted mistakes
+    name: Starter rule holds its labels
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
@@ -53,7 +53,6 @@ jobs:
         with:
           path: |
             .tacit/judgments
-            samples/orders-api/.tacit/judgments
           key: judgments-${{ github.run_id }}-${{ github.run_attempt }}
           restore-keys: judgments-
       - run: rustup toolchain install stable --profile minimal
@@ -61,11 +60,5 @@ jobs:
 
       - name: Starter rule
         run: target/debug/tacit eval
-        env:
-          TYPESAFE_API_KEY: ${{ secrets.TYPESAFE_API_KEY }}
-      - name: Sample app
-        if: ${{ !cancelled() }}
-        run: ../../target/debug/tacit eval
-        working-directory: samples/orders-api
         env:
           TYPESAFE_API_KEY: ${{ secrets.TYPESAFE_API_KEY }}

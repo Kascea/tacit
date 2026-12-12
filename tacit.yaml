@@ -3,7 +3,18 @@
 model: jev-1.13.0 # always pinned, never "latest"
 maxCostUsd: 0.50 # stop before a run would cost more
 
+# A rule without `files` or `languages` applies to every text file in the repo.
+# `examples` do not limit where a rule runs: they are labeled cases for `tacit eval`.
 rules:
+  # A repo-wide rule to copy. Uncomment it and fill in the question and message.
+  # - id: my-rule
+  #   question: Does `code` <the problem, phrased so that yes means it is there>?
+  #   message: <what to show in the report>
+  #   severity: error                     # fails the run; leave out for a warning
+  #   examples:                           # one file that has the problem, one that does not
+  #     - { file: path/to/bad-file, expect: report }
+  #     - { file: path/to/good-file, expect: pass }
+
   - id: comment-matches-code
     question: Is any comment in `code` wrong about what the code next to it does?
     message: This comment may not match what the code does
