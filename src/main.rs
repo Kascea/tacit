@@ -227,6 +227,7 @@ fn check(args: &CheckArgs, cwd: &Path) -> Result<ExitCode> {
         &cache(&args.project, &root, &config.cache),
         provider.as_ref().map(|provider| provider as &dyn Provider),
         config.max_cost_usd,
+        config.max_parallelism,
     )?;
     let findings = report.findings(&rules, &candidates);
 

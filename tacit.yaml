@@ -3,6 +3,7 @@
 provider: typesafe # typesafe, cloudflare or foundry
 model: jev-1.13.0 # always pinned, never "latest"
 maxCostUsd: 0.50 # stop before a run would cost more
+maxParallelism: 10 # requests to the model at once; lower it if you are rate-limited
 
 # A rule without `files` or `languages` applies to every text file in the repo.
 # `examples` do not limit where a rule runs: they are labeled cases for `tacit eval`.

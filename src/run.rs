@@ -17,7 +17,6 @@ use crate::candidate::{Candidate, Position, Range};
 use crate::provider::{Answer, Answers, Provider, Question, estimate_tokens};
 use crate::rule::{Rule, Severity};
 
-const CONCURRENT_REQUESTS: usize = 8;
 /// A Choice question offers at most this many options.
 const MAX_OPTIONS: usize = 255;
 /// Other lines are shown when the model gives them at least this share.
@@ -78,9 +77,12 @@ pub struct Finding {
     pub file: String,
     /// The line the model pointed at, or the whole piece if it was not asked.
     pub range: Range,
-    /// Other lines the model also pointed at.
-    pub also: Vec<Range>,
-    /// How likely the model thinks the answer is yes.
+    /// How likely the model thinks the problem is on `range`, when it was
+    /// asked where.
+    pub range_score: Option<f64>,
+    /// Other lines the model also pointed at, with how likely each is.
+    pub also: Vec<(Range, f64)>,
+    /// How likely the model thinks the code breaks the rule at all.
     pub score: f64,
 }
 
@@ -104,11 +106,9 @@ impl Report {
             let Some(outcome) = decide(rule, verdict.score) else {
                 continue;
             };
-            let (range, also) = match verdict.located.split_first() {
-                Some(((range, _), rest)) => {
-                    (*range, rest.iter().map(|(range, _)| *range).collect())
-                }
-                None => (candidate.range, Vec::new()),
+            let (range, range_score, also) = match verdict.located.split_first() {
+                Some(((range, p), rest)) => (*range, Some(*p), rest.to_vec()),
+                None => (candidate.range, None, Vec::new()),
             };
             findings.push(Finding {
                 rule: rule.id.clone(),
@@ -116,6 +116,7 @@ impl Report {
                 message: rule.message.as_ref().unwrap_or(&rule.question).clone(),
                 file: candidate.file.clone(),
                 range,
+                range_score,
                 also,
                 score: verdict.score,
             });
@@ -156,6 +157,7 @@ pub fn judge(
     cache: &Cache,
     provider: Option<&dyn Provider>,
     max_cost_usd: f64,
+    max_parallelism: usize,
 ) -> Result<Report> {
     let question =
         |candidate: &Candidate| candidate.instructions(&rule_of(rules, candidate).question);
@@ -163,6 +165,7 @@ pub fn judge(
         cache,
         provider,
         max_cost_usd,
+        max_parallelism,
         estimated_usd: 0.0,
         report: Report::default(),
     };
@@ -405,6 +408,8 @@ struct Asker<'a> {
     cache: &'a Cache,
     provider: Option<&'a dyn Provider>,
     max_cost_usd: f64,
+    /// The most requests to the model at once.
+    max_parallelism: usize,
     /// What the calls so far were estimated to cost, before sending.
     estimated_usd: f64,
     report: Report,
@@ -504,7 +509,7 @@ impl Asker<'_> {
             }
         }
 
-        for ((_, questions), answers) in kept.iter().zip(ask_all(provider, &kept)) {
+        for ((_, questions), answers) in kept.iter().zip(ask_all(provider, &kept, self.max_parallelism)) {
             let answers = match answers {
                 Ok(answers) => answers,
                 Err(error) => {
@@ -547,12 +552,16 @@ impl Asker<'_> {
     }
 }
 
-/// Send the requests a few at a time. Results are in request order.
-fn ask_all(provider: &dyn Provider, requests: &[Request]) -> Vec<Result<Answers>> {
+/// Send the requests, at most `parallelism` at a time. Results are in request order.
+fn ask_all(
+    provider: &dyn Provider,
+    requests: &[Request],
+    parallelism: usize,
+) -> Vec<Result<Answers>> {
     let next = AtomicUsize::new(0);
     let results = Mutex::new(Vec::new());
     std::thread::scope(|scope| {
-        for _ in 0..CONCURRENT_REQUESTS.min(requests.len()) {
+        for _ in 0..parallelism.max(1).min(requests.len()) {
             scope.spawn(|| {
                 loop {
                     let index = next.fetch_add(1, Ordering::Relaxed);
@@ -680,7 +689,7 @@ mod tests {
     ) -> (Report, Vec<Finding>) {
         let rules = [rule("a"), rule("b")];
         let provider = fake.map(|fake| fake as &dyn Provider);
-        let report = judge(&rules, candidates, "fake-1", cache, provider, max_cost_usd).unwrap();
+        let report = judge(&rules, candidates, "fake-1", cache, provider, max_cost_usd, 10).unwrap();
         let findings = report.findings(&rules, candidates);
         (report, findings)
     }

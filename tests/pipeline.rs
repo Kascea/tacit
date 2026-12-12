@@ -275,7 +275,7 @@ fn findings_point_at_the_line_in_any_kind_of_text_file() {
         "{text}"
     );
     assert!(text.contains("WARNING  flagged-text"), "{text}");
-    assert!(text.contains("src/app.py:6  [91%]"), "{text}");
+    assert!(text.contains("src/app.py:6  [problem 91% · this line 90%]"), "{text}");
     // The image is listed, not silently skipped; tacit.yaml is not checked.
     assert!(
         text.contains("Not asked about: 1 file that is not text."),

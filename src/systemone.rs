@@ -427,6 +427,7 @@ mod tests {
             provider,
             model: model.into(),
             max_cost_usd: 1.0,
+            max_parallelism: 10,
             long_context: false,
             privacy: Default::default(),
             cache: ".tacit/judgments".into(),

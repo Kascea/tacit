@@ -9,6 +9,7 @@ use globset::{Glob, GlobSet, GlobSetBuilder};
 use serde::Deserialize;
 
 pub const DEFAULT_MAX_COST_USD: f64 = 0.50;
+pub const DEFAULT_MAX_PARALLELISM: usize = 10;
 
 /// Who serves the model. Each speaks the System One API, at its own address
 /// and with its own credentials, which come from the environment only.
@@ -153,6 +154,8 @@ pub struct Config {
     pub model: String,
     /// Stop before a run would cost more.
     pub max_cost_usd: f64,
+    /// The most requests to the model at once.
+    pub max_parallelism: usize,
     /// Allow requests of up to 262,000 tokens. TypeSafe only.
     pub long_context: bool,
     pub privacy: Privacy,
@@ -183,6 +186,9 @@ impl Config {
         }
         if self.max_cost_usd.is_nan() || self.max_cost_usd < 0.0 {
             bail!("`maxCostUsd` must be zero or more");
+        }
+        if self.max_parallelism == 0 {
+            bail!("`maxParallelism` must be 1 or more");
         }
         self.excluded()?;
         Ok(())

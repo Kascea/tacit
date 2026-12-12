@@ -131,6 +131,10 @@ fn settings_are_checked_too() {
             "`maxCostUsd` must be zero or more",
         ),
         (
+            "provider: typesafe\nmodel: jev-1.13.0\nmaxParallelism: 0\n",
+            "`maxParallelism` must be 1 or more",
+        ),
+        (
             "provider: typesafe\nmodel: jev-1.13.0\nbudget: 1\n",
             "unknown field `budget`",
         ),

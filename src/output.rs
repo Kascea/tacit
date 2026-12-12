@@ -94,7 +94,18 @@ fn write_place(out: &mut String, finding: &Finding, root: &Path, style: &Style) 
     let lines: Vec<&str> = text.lines().collect();
     let (start, end) = (finding.range.start.line, finding.range.end.line);
     let place = style.paint("36", &format!("{}:{start}", finding.file));
-    let sure = style.dim(&format!("[{:.0}%]", finding.score * 100.0));
+    // How sure the model is that the rule is broken, then that it is broken
+    // on this line rather than another.
+    let percent = |p: f64| format!("{:.0}%", p * 100.0);
+    let sure = match finding.range_score {
+        Some(line) => format!(
+            "[problem {} · this line {}]",
+            percent(finding.score),
+            percent(line)
+        ),
+        None => format!("[problem {}]", percent(finding.score)),
+    };
+    let sure = style.dim(&sure);
     let _ = writeln!(out, "  {place}  {sure}");
 
     // A short span gets a line of context on each side; a long one, such as
@@ -136,12 +147,19 @@ fn write_place(out: &mut String, finding: &Finding, root: &Path, style: &Style) 
         );
     }
     if !finding.also.is_empty() {
-        let mut also: Vec<usize> = finding.also.iter().map(|range| range.start.line).collect();
-        also.sort_unstable();
-        also.dedup();
-        let numbers: Vec<String> = also.iter().map(usize::to_string).collect();
-        let word = if numbers.len() == 1 { "line" } else { "lines" };
-        let also = format!("Also at {word} {}", numbers.join(", "));
+        let mut also: Vec<(usize, f64)> = finding
+            .also
+            .iter()
+            .map(|(range, p)| (range.start.line, *p))
+            .collect();
+        also.sort_by_key(|(line, _)| *line);
+        also.dedup_by_key(|(line, _)| *line);
+        let places: Vec<String> = also
+            .iter()
+            .map(|(line, p)| format!("{line} ({})", percent(*p)))
+            .collect();
+        let word = if places.len() == 1 { "line" } else { "lines" };
+        let also = format!("Also at {word} {}", places.join(", "));
         let _ = writeln!(out, "  {}", style.dim(&also));
     }
     Ok(())

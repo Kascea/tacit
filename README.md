@@ -114,13 +114,16 @@ A run sends each file a rule applies to to the provider. List files that must ne
    Binary files, `privacy.exclude` and files no rule applies to are skipped, and every run says
    how many, so a clean run never hides files that were not checked.
 2. **Judge.** One yes-or-no question per rule and file. Questions about the same file share one
-   request, and up to 8 requests run at once.
+   request, and up to 10 requests run at once (`maxParallelism`).
 3. **Locate.** For each finding only, a second question asks which line of the file is the
    evidence. The lines are offered numbered, so the model picks one rather than writing a
    location. In files over 255 lines it first picks a block of lines, then a line in it.
 4. **Report.** Findings are grouped by rule: errors first, then warnings, then the ones the model
    was unsure about, for a person to look at. Each rule shows its id and message once, then every
-   place it was found, with the line marked. The run ends with the tokens it used and their cost.
+   place it was found, with the line marked, and two percentages: `problem`, how likely the model
+   thinks the rule is broken, which decides error, warning or review; and `this line`, how likely
+   the problem is on that line rather than another. Other lines the model gave at least 20% are
+   listed after it. The run ends with the tokens it used and their cost.
 
 With TypeSafe a request holds at most 64,000 tokens (about 190 KB of code); other providers'
 limits are in [Providers](#providers). Larger files are not sent: the run lists them as too large
@@ -213,9 +216,11 @@ One file, `tacit.yaml`, holds the settings and the rules:
 provider: typesafe                        # typesafe, cloudflare or foundry
 model: jev-1.13.0                         # always a pinned version
 maxCostUsd: 0.50                          # stop before a run would cost more
+maxParallelism: 10                        # requests to the model at once
 longContext: false                        # typesafe only: true allows files up to 262,000 tokens
 privacy:
   exclude: ['**/secrets/**']              # never sent to a model
+cache: .tacit/judgments                   # where judgments are kept
 
 rules:
   - id: swallowed-errors
@@ -235,9 +240,30 @@ rules:
 `provider` and `model` are required, and so are each rule's `id` and `question`. Phrase the
 question so that "yes" means there is a problem. The first line lets editors with YAML support,
 such as VS Code with the Red Hat YAML extension, complete fields and flag mistakes as you type.
+[tacit.schema.json](tacit.schema.json) is that schema; the tables below cover the same fields.
+
+Settings go only in the top-level `tacit.yaml`:
+
+| Setting | Default | Meaning |
+|---|---|---|
+| `provider` | required | `typesafe`, `cloudflare` or `foundry`; see [Providers](#providers) |
+| `model` | required | The provider's model; see [Providers](#providers) |
+| `maxCostUsd` | 0.50 | Stop asking before a run would cost more than this many US dollars |
+| `maxParallelism` | 10 | The most requests to the model at once. Lower it if the provider rate-limits you |
+| `longContext` | `false` | `typesafe` only: allow requests of up to 262,000 tokens instead of 64,000 |
+| `privacy.exclude` | none | Globs of files that are never sent to a model |
+| `cache` | `.tacit/judgments` | Where judgments are cached, relative to the `tacit.yaml` |
+| `rules` | none | The rules, with the fields below |
+
+A request that is rate-limited (HTTP 429), fails on the server (5xx) or cannot connect is tried
+up to 4 times, waiting as long as the provider's `Retry-After` asks, up to 30 seconds.
+
+Each rule:
 
 | Rule field | Default | Meaning |
 |---|---|---|
+| `id` | required | A name for the rule, unique in the project |
+| `question` | required | Asked about each `code`; "yes" means there is a problem |
 | `check` | `file` | What `code` is: the whole `file`, each `function` (with the comment above it), or each `match` |
 | `files` | all | Only files matching these globs |
 | `languages` | all | Only these languages |

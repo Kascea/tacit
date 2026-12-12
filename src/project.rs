@@ -7,7 +7,7 @@ use anyhow::{Context, Result, anyhow, bail};
 use ignore::WalkBuilder;
 use serde::Deserialize;
 
-use crate::config::{Config, DEFAULT_MAX_COST_USD, Privacy, Service};
+use crate::config::{Config, DEFAULT_MAX_COST_USD, DEFAULT_MAX_PARALLELISM, Privacy, Service};
 use crate::rule::{Rule, RuleSpec};
 
 pub const FILE_NAME: &str = "tacit.yaml";
@@ -35,6 +35,7 @@ struct File {
     provider: Option<Service>,
     model: Option<String>,
     max_cost_usd: Option<f64>,
+    max_parallelism: Option<usize>,
     long_context: Option<bool>,
     privacy: Option<Privacy>,
     cache: Option<PathBuf>,
@@ -96,6 +97,7 @@ impl Project {
             provider,
             model,
             max_cost_usd: top.max_cost_usd.unwrap_or(DEFAULT_MAX_COST_USD),
+            max_parallelism: top.max_parallelism.unwrap_or(DEFAULT_MAX_PARALLELISM),
             long_context: top.long_context.unwrap_or(false),
             privacy: top.privacy.unwrap_or_default(),
             cache: top.cache.unwrap_or_else(|| ".tacit/judgments".into()),
@@ -131,6 +133,7 @@ impl Project {
             for (name, set) in [
                 ("provider", file.provider.is_some()),
                 ("maxCostUsd", file.max_cost_usd.is_some()),
+                ("maxParallelism", file.max_parallelism.is_some()),
                 ("longContext", file.long_context.is_some()),
                 ("privacy", file.privacy.is_some()),
                 ("cache", file.cache.is_some()),

@@ -25,6 +25,12 @@
       "minimum": 0,
       "default": 0.5
     },
+    "maxParallelism": {
+      "description": "The most requests sent to the model at once. Lower it if the provider rate-limits you. Top-level tacit.yaml only.",
+      "type": "integer",
+      "minimum": 1,
+      "default": 10
+    },
     "longContext": {
       "description": "Provider typesafe only. Allow requests of up to 262k tokens instead of 64k, at the same price per token, so larger files can be checked. Jev is slower and may be less accurate on very long input. Top-level tacit.yaml only.",
       "type": "boolean",

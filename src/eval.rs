@@ -65,6 +65,7 @@ pub fn run(
         cache,
         provider.as_ref().map(|provider| provider as &dyn Provider),
         config.max_cost_usd,
+        config.max_parallelism,
     )?;
     for error in &report.errors {
         eprintln!("tacit: {error}");
