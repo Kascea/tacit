@@ -40,6 +40,7 @@ public class CustomersController(
         return Created($"api/customers/{customer.Id}", new { customer.Id });
     }
 
+    [Authorize(Roles = "Support,Admin,Sales")]
     [HttpDelete("{customerId:guid}")]
     public async Task<IActionResult> Delete(Guid customerId)
     {
