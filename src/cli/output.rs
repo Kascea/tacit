@@ -155,6 +155,18 @@ fn clip(line: &str) -> String {
     }
 }
 
+/// Older Windows consoles show escape codes as text until they are switched
+/// to understand them; elsewhere terminals always do.
+#[cfg(windows)]
+fn ansi_supported() -> bool {
+    enable_ansi_support::enable_ansi_support().is_ok()
+}
+
+#[cfg(not(windows))]
+fn ansi_supported() -> bool {
+    true
+}
+
 /// Colors in a terminal, and in CI logs, which show colors but are not
 /// terminals. Never with NO_COLOR.
 struct Style {
@@ -163,7 +175,7 @@ struct Style {
 
 impl Style {
     fn detect() -> Self {
-        Self::new(std::io::stdout().is_terminal())
+        Self::new(std::io::stdout().is_terminal() && ansi_supported())
     }
 
     fn new(terminal: bool) -> Self {

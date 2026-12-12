@@ -64,7 +64,7 @@ pub fn run(args: &CheckArgs, cwd: &Path) -> Result<ExitCode> {
     // Paths on the command line are relative to the current directory.
     let paths: Vec<PathBuf> = args.paths.iter().map(|path| cwd.join(path)).collect();
     for path in &paths {
-        let Ok(path) = path.canonicalize() else {
+        let Ok(path) = dunce::canonicalize(path) else {
             continue;
         };
         if let Some(other) = other_projects.iter().find(|other| path.starts_with(other)) {

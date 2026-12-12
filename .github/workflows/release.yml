@@ -16,6 +16,9 @@ jobs:
   build:
     name: ${{ matrix.name }}
     runs-on: ${{ matrix.runner }}
+    defaults:
+      run:
+        shell: bash
     strategy:
       matrix:
         include:
@@ -24,19 +27,26 @@ jobs:
           - { name: linux-arm64, runner: ubuntu-22.04-arm, target: aarch64-unknown-linux-gnu }
           - { name: macos-arm64, runner: macos-15, target: aarch64-apple-darwin }
           - { name: macos-x64, runner: macos-15, target: x86_64-apple-darwin }
+          - { name: windows-x64, runner: windows-2025, target: x86_64-pc-windows-msvc }
     steps:
       - uses: actions/checkout@v7
       - name: The tag matches the version in Cargo.toml
-        if: github.ref_type == 'tag'
+        if: github.ref_type == 'tag' && runner.os != 'Windows' # the others check it; Windows checks out CRLF
         run: grep -qxF "version = \"${GITHUB_REF_NAME#v}\"" Cargo.toml
       - run: rustup toolchain install stable --profile minimal --target ${{ matrix.target }}
       - run: cargo test --locked
       - run: cargo build --release --locked --target ${{ matrix.target }}
-      - run: tar -czf tacit-${{ matrix.name }}.tar.gz -C target/${{ matrix.target }}/release tacit
+      - name: Package
+        if: runner.os != 'Windows'
+        run: tar -czf tacit-${{ matrix.name }}.tar.gz -C target/${{ matrix.target }}/release tacit
+      - name: Package
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: Compress-Archive -Path target/${{ matrix.target }}/release/tacit.exe -DestinationPath tacit-${{ matrix.name }}.zip
       - uses: actions/upload-artifact@v7
         with:
           name: tacit-${{ matrix.name }}
-          path: tacit-${{ matrix.name }}.tar.gz
+          path: tacit-${{ matrix.name }}.*
           if-no-files-found: error
 
   publish:
@@ -50,9 +60,9 @@ jobs:
       - uses: actions/download-artifact@v8
         with:
           merge-multiple: true
-      # install.sh checks its download against this.
-      - run: sha256sum tacit-*.tar.gz > checksums.txt
-      - run: gh release create "$GITHUB_REF_NAME" tacit-*.tar.gz checksums.txt --verify-tag --generate-notes
+      # install.sh and install.ps1 check their download against this.
+      - run: sha256sum tacit-*.tar.gz tacit-*.zip > checksums.txt
+      - run: gh release create "$GITHUB_REF_NAME" tacit-*.tar.gz tacit-*.zip checksums.txt --verify-tag --generate-notes
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}

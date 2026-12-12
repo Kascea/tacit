@@ -21,6 +21,8 @@ main() {
     case "$(uname -s)" in
         Linux) os=linux ;;
         Darwin) os=macos ;;
+        MINGW* | MSYS* | CYGWIN*)
+            fail "on Windows, run this in PowerShell instead: irm https://raw.githubusercontent.com/Kascea/tacit/main/install.ps1 | iex" ;;
         *) fail "there is no build for $(uname -s)" ;;
     esac
     case "$(uname -m)" in

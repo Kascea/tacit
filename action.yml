@@ -18,15 +18,26 @@ inputs:
 runs:
   using: composite
   steps:
+    # Both install the version this ref of the action belongs to, so pinning
+    # one pins both.
     - name: Install Tacit
+      if: runner.os != 'Windows'
       shell: bash
       env:
         ACTION_PATH: ${{ github.action_path }}
         TACIT_INSTALL_DIR: ${{ runner.temp }}/tacit-bin
-      # The version this ref of the action belongs to, so pinning one pins both.
       run: |
         version="$(sed -n 's/^version = "\(.*\)"$/\1/p' "$ACTION_PATH/Cargo.toml")"
         sh "$ACTION_PATH/install.sh" "$version"
+    - name: Install Tacit
+      if: runner.os == 'Windows'
+      shell: pwsh
+      env:
+        ACTION_PATH: ${{ github.action_path }}
+        TACIT_INSTALL_DIR: ${{ runner.temp }}/tacit-bin
+      run: |
+        $version = (Select-String -Path "$env:ACTION_PATH/Cargo.toml" -Pattern '^version = "(.*)"$').Matches[0].Groups[1].Value
+        & "$env:ACTION_PATH/install.ps1" $version
     # Restore and save are separate steps so judgments are saved even when
     # Tacit fails the job, as it does when it finds errors: otherwise a pull
     # request with findings would pay for every file again on every push.
@@ -50,7 +61,7 @@ runs:
       working-directory: ${{ inputs.working-directory }}
       # Through the environment, so that the arguments are never run as shell code.
       env:
-        TACIT: ${{ runner.temp }}/tacit-bin/tacit
+        TACIT: ${{ runner.temp }}/tacit-bin/tacit${{ runner.os == 'Windows' && '.exe' || '' }}
         TACIT_ARGS: ${{ inputs.args }}
       run: |
         set -f # globs are for tacit, not the shell

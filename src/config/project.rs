@@ -46,7 +46,7 @@ struct File {
 impl Project {
     /// Load the nearest tacit.yaml with settings, in `dir` or a folder above it.
     pub fn find(dir: &Path) -> Result<Self> {
-        let dir = dir.canonicalize()?;
+        let dir = dunce::canonicalize(dir)?;
         let mut rules_only = None;
         for folder in dir.ancestors() {
             let path = folder.join(FILE_NAME);
@@ -76,9 +76,8 @@ impl Project {
 
     /// Load the top-level tacit.yaml at `path`, and every one in the folders below it.
     pub fn load(path: &Path) -> Result<Self> {
-        let path = path
-            .canonicalize()
-            .with_context(|| format!("cannot read {}", path.display()))?;
+        let path =
+            dunce::canonicalize(path).with_context(|| format!("cannot read {}", path.display()))?;
         let root = path
             .parent()
             .context("tacit.yaml has no folder")?

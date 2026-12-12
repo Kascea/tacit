@@ -11,10 +11,23 @@ question: Does `code` catch an error and then ignore it?
 
 ## 1. Install
 
-Tacit runs on macOS and Linux. You don't need Rust.
+Tacit runs on macOS, Linux and Windows. You don't need Rust.
+
+**macOS and Linux:**
 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/Kascea/tacit/main/install.sh | sh
+```
+
+**Windows** (in PowerShell):
+
+```powershell
+irm https://raw.githubusercontent.com/Kascea/tacit/main/install.ps1 | iex
+```
+
+Then check that it works:
+
+```sh
 tacit --version
 ```
 
@@ -24,10 +37,13 @@ From your project's root folder:
 
 ```sh
 tacit init --provider typesafe
-echo 'TYPESAFE_API_KEY=your-key' >> .env
 ```
 
-This creates a starter `tacit.yaml` and adds `.tacit/` and `.env` to `.gitignore`.
+This creates a starter `tacit.yaml` and adds `.tacit/` and `.env` to `.gitignore`. Then create a file named `.env` in the same folder with your API key:
+
+```
+TYPESAFE_API_KEY=your-key
+```
 
 ## 3. Run
 

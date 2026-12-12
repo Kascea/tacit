@@ -47,9 +47,7 @@ pub fn find_candidates(
     let mut files = BTreeMap::new();
     for path in paths {
         // Resolving symlinks here keeps the privacy globs meaningful.
-        let path = root
-            .join(path)
-            .canonicalize()
+        let path = dunce::canonicalize(root.join(path))
             .with_context(|| format!("cannot read {}", path.display()))?;
         let skip = other_projects.to_vec();
         let walk = WalkBuilder::new(path)
@@ -260,7 +258,7 @@ mod tests {
     fn find(rule: &str, file: &str, source: &str) -> Vec<Candidate> {
         let rule = Rule::parse(&format!("id: r\nquestion: Q?\n{rule}\n")).unwrap();
         let dir = tempfile::tempdir().unwrap();
-        let root = dir.path().canonicalize().unwrap();
+        let root = dunce::canonicalize(dir.path()).unwrap();
         std::fs::write(root.join(file), source).unwrap();
         find_candidates(&root, &[".".into()], &[rule], &GlobSet::empty(), &[])
             .unwrap()
@@ -480,7 +478,7 @@ mod tests {
     #[test]
     fn excluded_files_and_files_outside_the_root_are_not_read() {
         let dir = tempfile::tempdir().unwrap();
-        let root = dir.path().canonicalize().unwrap().join("project");
+        let root = dunce::canonicalize(dir.path()).unwrap().join("project");
         std::fs::create_dir_all(root.join("secret")).unwrap();
         std::fs::write(root.join("secret/a.ts"), "function f() {}").unwrap();
         std::fs::write(root.join("../b.ts"), "function f() {}").unwrap();
@@ -510,7 +508,7 @@ mod tests {
     #[test]
     fn says_why_files_were_not_asked_about() {
         let dir = tempfile::tempdir().unwrap();
-        let root = dir.path().canonicalize().unwrap();
+        let root = dunce::canonicalize(dir.path()).unwrap();
         std::fs::write(root.join("a.py"), "def f():\n    pass\n").unwrap();
         std::fs::write(root.join("notes.md"), "text\n").unwrap();
         std::fs::write(root.join("logo.png"), [0x89, b'P', b'N', b'G', 0, 0xff]).unwrap();
