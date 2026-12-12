@@ -80,12 +80,8 @@ pub struct Finding {
     pub range: Range,
     /// Other lines the model also pointed at.
     pub also: Vec<Range>,
-    /// The model's probability for `range`, when it was asked where.
-    pub located: Option<f64>,
+    /// How likely the model thinks the answer is yes.
     pub score: f64,
-    pub report: f64,
-    pub escalate: f64,
-    pub model: String,
 }
 
 impl Report {
@@ -108,13 +104,11 @@ impl Report {
             let Some(outcome) = decide(rule, verdict.score) else {
                 continue;
             };
-            let (range, also, located) = match verdict.located.split_first() {
-                Some(((range, probability), rest)) => (
-                    *range,
-                    rest.iter().map(|(range, _)| *range).collect(),
-                    Some(*probability),
-                ),
-                None => (candidate.range, Vec::new(), None),
+            let (range, also) = match verdict.located.split_first() {
+                Some(((range, _), rest)) => {
+                    (*range, rest.iter().map(|(range, _)| *range).collect())
+                }
+                None => (candidate.range, Vec::new()),
             };
             findings.push(Finding {
                 rule: rule.id.clone(),
@@ -123,11 +117,7 @@ impl Report {
                 file: candidate.file.clone(),
                 range,
                 also,
-                located,
                 score: verdict.score,
-                report: rule.report,
-                escalate: rule.escalate,
-                model: verdict.model.clone(),
             });
         }
         findings.sort_by(|a, b| (&a.file, a.range, &a.rule).cmp(&(&b.file, b.range, &b.rule)));
@@ -796,7 +786,6 @@ mod tests {
         // One call to judge, one to locate.
         assert_eq!(fake.calls.load(Ordering::Relaxed), 2);
         assert_eq!(findings[0].range.start, Position { line: 21, col: 5 });
-        assert_eq!(findings[0].located, Some(0.9));
 
         // Both answers are cached.
         let (_, replay) = run(&[long_candidate(30, 21)], &cache, None, 1.0);

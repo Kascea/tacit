@@ -72,11 +72,11 @@ Then run it anywhere in your project. Tacit uses the nearest `tacit.yaml` with s
 current folder or a folder above it:
 
 ```sh
-tacit                                     # check everything
-tacit src                                 # check a directory
-tacit --changed origin/main               # only code changed since a git ref
-tacit --replay                            # cached judgments only, no API key
-tacit --coverage                          # also list every file that was not asked about, and why
+tacit check                               # check everything
+tacit check src                           # check a directory
+tacit check --changed origin/main         # only code changed since a git ref
+tacit check --replay                      # cached judgments only, no API key
+tacit check --coverage                    # also list every file that was not asked about, and why
 tacit eval                                # check the rules against their labeled examples
 ```
 
@@ -93,8 +93,9 @@ A run sends each file a rule applies to to TypeSafe. List files that must never 
 3. **Locate.** For each finding only, a second question asks which line of the file is the
    evidence. The lines are offered numbered, so the model picks one rather than writing a
    location. In files over 255 lines it first picks a block of lines, then a line in it.
-4. **Report.** Each finding points at its line, with up to two more marked "also here", and the run
-   ends with the tokens it used and their cost.
+4. **Report.** Findings are grouped by rule: errors first, then warnings, then the ones the model
+   was unsure about, for a person to look at. Each rule shows its id and message once, then every
+   place it was found, with the line marked. The run ends with the tokens it used and their cost.
 
 A request holds at most 64,000 tokens (about 190 KB of code). Larger files are not sent: the run
 lists them as too large to judge, without failing. `longContext: true` raises the limit to 262,000
@@ -158,7 +159,7 @@ steps:
   - bash: |
       set -eo pipefail
       curl -fsSL https://raw.githubusercontent.com/Kascea/tacit/main/install.sh | sh -s -- v0.1.1
-      tacit --changed "origin/${SYSTEM_PULLREQUEST_TARGETBRANCH#refs/heads/}" --deny-warnings
+      tacit check --changed "origin/${SYSTEM_PULLREQUEST_TARGETBRANCH#refs/heads/}" --deny-warnings
     displayName: Tacit
     env:
       TYPESAFE_API_KEY: $(TYPESAFE_API_KEY) # secret variables must be passed in by name

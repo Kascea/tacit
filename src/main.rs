@@ -2,7 +2,7 @@ mod eval;
 mod init;
 mod output;
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::time::Instant;
 
@@ -10,7 +10,6 @@ use anyhow::{Result, bail};
 use clap::{Parser, Subcommand};
 use tacit::cache::Cache;
 use tacit::changed::ChangedLines;
-use tacit::config::Config;
 use tacit::finder::find_candidates;
 use tacit::project::{FILE_NAME, Project};
 use tacit::provider::Provider;
@@ -21,26 +20,56 @@ use output::Summary;
 
 /// Lint rules for the judgment calls your linter can't make.
 #[derive(Parser)]
-#[command(name = "tacit", version)]
+#[command(name = "tacit", version, arg_required_else_help = true)]
 struct Args {
     #[command(subcommand)]
-    command: Option<Command>,
+    command: Command,
+}
 
+#[derive(Subcommand)]
+enum Command {
+    /// Create a starter tacit.yaml in the current folder
+    Init,
+    /// Check code against the rules
+    Check(CheckArgs),
+    /// Check rules against their labeled examples
+    Eval {
+        /// Only these rules
+        rules: Vec<String>,
+        #[command(flatten)]
+        project: ProjectArgs,
+    },
+}
+
+/// Options for any command that loads a project.
+#[derive(clap::Args)]
+struct ProjectArgs {
+    /// The top-level tacit.yaml [default: the nearest one with `model`, here or in a folder above]
+    #[arg(short, long)]
+    config: Option<PathBuf>,
+
+    /// Judge from the cache only; needs no API key
+    #[arg(long)]
+    replay: bool,
+
+    /// Spend at most this much on model calls
+    #[arg(long, value_name = "USD")]
+    max_cost_usd: Option<f64>,
+
+    /// Use another model than the config
+    #[arg(long)]
+    model: Option<String>,
+}
+
+#[derive(clap::Args)]
+struct CheckArgs {
     /// Files or directories to check
     #[arg(default_value = ".")]
     paths: Vec<PathBuf>,
 
-    /// The top-level tacit.yaml [default: the nearest one with `model`, here or in a folder above]
-    #[arg(short, long, global = true)]
-    config: Option<PathBuf>,
-
     /// Only check code changed since this git ref
     #[arg(long, value_name = "REF")]
     changed: Option<String>,
-
-    /// Judge from the cache only; needs no API key
-    #[arg(long, global = true)]
-    replay: bool,
 
     /// Fail when there are warnings
     #[arg(long)]
@@ -62,30 +91,34 @@ struct Args {
     #[arg(long)]
     silent: bool,
 
-    /// Spend at most this much on model calls
-    #[arg(long, value_name = "USD", global = true)]
-    max_cost_usd: Option<f64>,
-
-    /// Use another model than the config
-    #[arg(long, global = true)]
-    model: Option<String>,
-}
-
-#[derive(Subcommand)]
-enum Command {
-    /// Create a starter tacit.yaml in the current folder
-    Init,
-    /// Check rules against their labeled examples
-    Eval {
-        /// Only these rules
-        rules: Vec<String>,
-    },
+    #[command(flatten)]
+    project: ProjectArgs,
 }
 
 /// Exit codes: 0 = fine, 1 = findings that should fail the run, 2 = Tacit
 /// itself could not do its job.
 fn main() -> ExitCode {
-    match run(&Args::parse()) {
+    let cwd = match std::env::current_dir() {
+        Ok(cwd) => cwd,
+        Err(error) => {
+            eprintln!("tacit: {error}");
+            return ExitCode::from(2);
+        }
+    };
+    let result = match &Args::parse().command {
+        Command::Init => init::run(&cwd).map(|()| ExitCode::SUCCESS),
+        Command::Check(args) => check(args, &cwd),
+        Command::Eval { rules, project } => load(project, &cwd).and_then(|(project, replay)| {
+            let Project {
+                root,
+                config,
+                rules: all,
+                other_projects,
+            } = project;
+            eval::run(&root, &config, all, rules, replay, &other_projects)
+        }),
+    };
+    match result {
         Ok(code) => code,
         Err(error) => {
             eprintln!("tacit: {error:#}");
@@ -104,27 +137,34 @@ fn load_dotenv() {
     }
 }
 
-fn run(args: &Args) -> Result<ExitCode> {
-    let started = Instant::now();
-    let cwd = std::env::current_dir()?;
-    if let Some(Command::Init) = &args.command {
-        init::run(&cwd)?;
-        return Ok(ExitCode::SUCCESS);
-    }
+/// The project, with the command-line settings applied, and whether to replay.
+fn load(args: &ProjectArgs, cwd: &Path) -> Result<(Project, bool)> {
     load_dotenv();
-    let Project {
-        root,
-        mut config,
-        rules,
-        other_projects,
-    } = match &args.config {
+    let mut project = match &args.config {
         Some(path) => Project::load(path)?,
-        None => Project::find(&cwd)?,
+        None => Project::find(cwd)?,
     };
-    apply_options(&mut config, args)?;
-    if let Some(Command::Eval { rules: only }) = &args.command {
-        return eval::run(&root, &config, rules, only, args.replay, &other_projects);
+    if let Some(model) = &args.model {
+        project.config.model = model.clone();
     }
+    if let Some(cost) = args.max_cost_usd {
+        project.config.max_cost_usd = cost;
+    }
+    project.config.validate()?;
+    Ok((project, args.replay))
+}
+
+fn check(args: &CheckArgs, cwd: &Path) -> Result<ExitCode> {
+    let started = Instant::now();
+    let (
+        Project {
+            root,
+            config,
+            rules,
+            other_projects,
+        },
+        replay,
+    ) = load(&args.project, cwd)?;
 
     // Paths on the command line are relative to the current directory.
     let paths: Vec<PathBuf> = args.paths.iter().map(|path| cwd.join(path)).collect();
@@ -147,7 +187,7 @@ fn run(args: &Args) -> Result<ExitCode> {
         candidates.retain(|candidate| changed.touches(candidate));
     }
 
-    let provider = if args.replay || candidates.is_empty() {
+    let provider = if replay || candidates.is_empty() {
         None
     } else {
         Some(TypeSafe::from_env(&config.model, config.long_context)?)
@@ -189,15 +229,4 @@ fn run(args: &Args) -> Result<ExitCode> {
     } else {
         ExitCode::SUCCESS
     })
-}
-
-/// Settings given on the command line win over tacit.yaml.
-fn apply_options(config: &mut Config, args: &Args) -> Result<()> {
-    if let Some(model) = &args.model {
-        config.model = model.clone();
-    }
-    if let Some(cost) = args.max_cost_usd {
-        config.max_cost_usd = cost;
-    }
-    config.validate()
 }

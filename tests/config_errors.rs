@@ -22,7 +22,7 @@ fn tacit_in(files: &[(&str, &str)], cwd: &str) -> Run {
     }
     let output = Command::new(env!("CARGO_BIN_EXE_tacit"))
         .current_dir(dir.path().join(cwd))
-        .arg("--replay")
+        .args(["check", "--replay"])
         .env("NO_COLOR", "1")
         .env_remove("CI")
         .output()

@@ -197,9 +197,12 @@ fn stdout(output: &Output) -> String {
 }
 
 /// Where each finding is drawn, as `file:line:column`.
+/// The `file:line` heading of each place a finding was shown.
 fn places(text: &str) -> Vec<&str> {
     text.lines()
-        .filter_map(|line| line.split_once("╭─[")?.1.strip_suffix(']'))
+        .filter_map(|line| line.strip_prefix("  "))
+        .filter(|line| line.ends_with("%]"))
+        .filter_map(|line| line.split_whitespace().next())
         .collect()
 }
 
@@ -208,19 +211,16 @@ fn findings_point_at_the_line_in_any_kind_of_text_file() {
     let model = FakeModel::start(says_problem, at_problem);
     let project = project();
 
-    let output = tacit(project.path(), &[], Some(&model));
+    let output = tacit(project.path(), &["check"], Some(&model));
     assert!(output.status.success(), "{output:?}");
     let text = stdout(&output);
-    assert_eq!(
-        places(&text),
-        ["docs/guide.md:5:1", "src/app.py:6:5"],
-        "{text}"
-    );
+    assert_eq!(places(&text), ["docs/guide.md:5", "src/app.py:6"], "{text}");
     assert!(
         text.contains("Found 2 warnings, 0 errors and 0 to review."),
         "{text}"
     );
-    assert!(text.contains("line chosen with probability 0.90"), "{text}");
+    assert!(text.contains("WARNING  flagged-text"), "{text}");
+    assert!(text.contains("src/app.py:6  [91%]"), "{text}");
     // The image is listed, not silently skipped; tacit.yaml is not checked.
     assert!(
         text.contains("Not asked about: 1 file that is not text."),
@@ -277,18 +277,18 @@ fn replays_findings_and_their_lines_from_the_cache() {
     let model = FakeModel::start(says_problem, at_problem);
     let project = project();
 
-    let missed = tacit(project.path(), &["--replay"], None);
+    let missed = tacit(project.path(), &["check", "--replay"], None);
     assert!(stdout(&missed).contains("Not judged: 3 candidates (not in the cache)."));
 
-    tacit(project.path(), &[], Some(&model));
-    let replay = tacit(project.path(), &["--replay", "--deny-warnings"], None);
+    tacit(project.path(), &["check"], Some(&model));
+    let replay = tacit(
+        project.path(),
+        &["check", "--replay", "--deny-warnings"],
+        None,
+    );
     assert_eq!(replay.status.code(), Some(1));
     let text = stdout(&replay);
-    assert_eq!(
-        places(&text),
-        ["docs/guide.md:5:1", "src/app.py:6:5"],
-        "{text}"
-    );
+    assert_eq!(places(&text), ["docs/guide.md:5", "src/app.py:6"], "{text}");
     assert!(text.contains("0 tokens · $0.0000"), "{text}");
     assert_eq!(model.requests.lock().unwrap().len(), 5);
 }
@@ -296,17 +296,21 @@ fn replays_findings_and_their_lines_from_the_cache() {
 #[test]
 fn middle_scores_need_a_person_and_never_fail_the_run() {
     let model = FakeModel::start(|_| 0.72, at_problem);
-    let output = tacit(project().path(), &["--deny-warnings"], Some(&model));
+    let output = tacit(
+        project().path(),
+        &["check", "--deny-warnings"],
+        Some(&model),
+    );
     assert!(output.status.success());
     let text = stdout(&output);
-    assert!(text.contains("? tacit(flagged-text)"), "{text}");
+    assert!(text.contains("REVIEW  flagged-text"), "{text}");
     assert!(text.contains("0 errors and 3 to review."), "{text}");
 }
 
 #[test]
 fn coverage_lists_what_was_not_asked_about() {
     let model = FakeModel::start(says_problem, at_problem);
-    let output = tacit(project().path(), &["--coverage"], Some(&model));
+    let output = tacit(project().path(), &["check", "--coverage"], Some(&model));
     assert!(stdout(&output).contains("  docs/logo.png: not text"));
 }
 

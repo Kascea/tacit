@@ -5,9 +5,9 @@ mistakes, so do not copy code from it.
 
 ```sh
 dotnet test                  # the app builds and its tests pass, mistakes included
-cargo build                  # once, from the repository root
+cargo install --path ../..   # once, and after changing Tacit itself
 
-../../target/debug/tacit     # from this folder; reads the key from ../../.env, sends this app's code to TypeSafe
+tacit check                  # reads the key from ../../.env, sends this app's code to TypeSafe
 ```
 
 [tacit.yaml](tacit.yaml) holds the 29 rules, written the way a real project would write them. The

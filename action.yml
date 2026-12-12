@@ -3,7 +3,7 @@ description: Lint rules for the judgment calls your linter can't make
 
 inputs:
   args:
-    description: Arguments for tacit, separated by spaces, such as "--changed origin/main --deny-warnings"
+    description: Arguments for tacit check, separated by spaces, such as "--changed origin/main --deny-warnings"
     default: ''
   working-directory:
     description: The directory to run in; Tacit uses the nearest tacit.yaml in it or above it
@@ -30,4 +30,4 @@ runs:
         TACIT_ARGS: ${{ inputs.args }}
       run: |
         set -f # globs are for tacit, not the shell
-        "$TACIT" $TACIT_ARGS
+        "$TACIT" check $TACIT_ARGS

@@ -7,6 +7,7 @@ rules:
   - id: async-all-the-way
     question: 'Can `match` block the thread because the task it reads may not have finished yet?'
     message: 'This may block a thread on async work'
+    severity: error
     languages: [csharp]
     match:
       any:
@@ -16,6 +17,7 @@ rules:
   - id: authorization-matches-intent
     question: 'Only the Support and Admin roles may delete data or move money. Can a signed-in user without those roles do so through the action in `match`?'
     message: 'This endpoint may be open to too many people'
+    severity: error
     check: file
     languages: [csharp]
     files: ['**/Controllers/*Controller.cs']
@@ -27,6 +29,7 @@ rules:
   - id: comments-tell-the-truth
     question: 'Is any comment in `code` wrong about what the code next to it does?'
     message: 'This comment may not match what the code does'
+    severity: error
     check: function
     languages: [csharp]
     report: 0.7
@@ -34,18 +37,21 @@ rules:
   - id: config-not-constants
     question: 'Does `code` hard-code a business setting, such as a price, rate or threshold, that should come from configuration?'
     message: 'This value may belong in configuration'
+    severity: error
     languages: [csharp]
     files: ['**/Services/**']
 
   - id: consistent-error-responses
     question: 'This API reports every failure with an error status code, such as `NotFound()` or `Problem(...)`. Does `code` report a failure in another way?'
     message: 'This error may not have the same shape as the rest of the API'
+    severity: error
     languages: [csharp]
     files: ['**/Controllers/*Controller.cs']
 
   - id: dependencies-are-injected
     question: 'In this project, services, repositories, clients and email senders are registered in `Program.cs` and passed in through the constructor. Does `code` create one of them itself with `new`?'
     message: 'This creates its own dependency instead of taking it from the constructor'
+    severity: error
     check: function
     languages: [csharp]
     files: ['**/Services/*.cs', '**/Controllers/*.cs']
@@ -53,6 +59,7 @@ rules:
   - id: disposal-is-clear
     question: 'Is the resource created in `match` left undisposed when `code` finishes or throws?'
     message: 'This resource may never be disposed'
+    severity: error
     check: function
     languages: [csharp]
     match: { kind: object_creation_expression, regex: '^new (\w*Stream|Stream(Reader|Writer)|TcpClient|HttpRequestMessage|CancellationTokenSource)\b' }
@@ -69,6 +76,7 @@ rules:
   - id: domain-logic-in-domain
     question: 'Does the service method in `code` decide whether an entity may change state by inspecting that entity''s own data, which the entity could do itself?'
     message: 'This decision may belong on the entity it reads from'
+    severity: error
     check: function
     languages: [csharp]
     files: ['**/Services/**']
@@ -76,6 +84,7 @@ rules:
   - id: input-validated-at-boundary
     question: 'Does `code` build a file path, query or command from a request value without checking that value first?'
     message: 'This input may be used before it is checked'
+    severity: error
     check: function
     languages: [csharp]
     files: ['**/Controllers/*Controller.cs']
@@ -83,18 +92,21 @@ rules:
   - id: log-level-too-mild
     question: 'Does `match` log a failed operation at a level that is hidden by default, such as Debug or Trace?'
     message: 'A real failure may be logged where nobody will see it'
+    severity: error
     languages: [csharp]
     match: { kind: invocation_expression, regex: '^\w+\.Log(Trace|Debug|Information|Warning|Error|Critical)\(' }
 
   - id: log-level-too-severe
     question: 'Does `match` log an ordinary event, such as a record not being found, as an error or a critical failure?'
     message: 'An ordinary event may be logged as a serious failure'
+    severity: error
     languages: [csharp]
     match: { kind: invocation_expression, regex: '^\w+\.Log(Trace|Debug|Information|Warning|Error|Critical)\(' }
 
   - id: meaningful-exceptions
     question: 'Does the exception in `match` fail to say which condition was not met?'
     message: 'The caller may not be able to act on this exception'
+    severity: error
     languages: [csharp]
     match:
       any:
@@ -104,6 +116,7 @@ rules:
   - id: multi-tenant-safety
     question: 'Each order and customer belongs to one tenant, and nothing adds a tenant filter automatically. Can the query in `match` return rows of any tenant?'
     message: 'This query may reach another tenant''s data'
+    severity: error
     languages: [csharp]
     files: ['**/Persistence/*Repository.cs']
     match: { kind: invocation_expression, regex: '^db\.\w+\s*\.(Include|Where|First|Single|Find|OrderBy)[^;]*Async\([^;]*$' }
@@ -118,6 +131,7 @@ rules:
   - id: no-leaky-abstractions
     question: 'Does the interface in `code` expose how data is stored or sent, such as SQL, HTTP or Entity Framework types, to its callers?'
     message: 'This interface may expose storage or transport details'
+    severity: error
     check: match
     languages: [csharp]
     files: ['**/Abstractions/**']
@@ -126,6 +140,7 @@ rules:
   - id: no-n-plus-one
     question: 'Does the body of the loop in `match` make a separate database or network request for each item?'
     message: 'This loop may make one call per item'
+    severity: error
     languages: [csharp]
     files: ['**/Services/**']
     match: { kind: foreach_statement }
@@ -133,12 +148,14 @@ rules:
   - id: no-sensitive-data-in-logs
     question: 'Does the log message in `match` include personal data, a password or a token?'
     message: 'This log message may contain personal data or a secret'
+    severity: error
     languages: [csharp]
     match: { kind: invocation_expression, regex: '^\w+\.Log(Trace|Debug|Information|Warning|Error|Critical)\(' }
 
   - id: no-swallowed-failures
     question: 'Does the catch block in `match` hide a failure that the caller of `code` needed to know about?'
     message: 'This catch block may hide a failure the caller needs to know about'
+    severity: error
     languages: [csharp]
     match: { kind: catch_clause }
 
@@ -153,6 +170,7 @@ rules:
   - id: pagination-for-collections
     question: 'Does the endpoint in `code` return a list without passing on any page size or limit?'
     message: 'This endpoint may return an unlimited number of items'
+    severity: error
     check: function
     languages: [csharp]
     files: ['**/Controllers/*Controller.cs']
@@ -160,6 +178,7 @@ rules:
   - id: retries-are-safe
     question: 'Does the loop in `match` retry a charge, order or other change without an idempotency key?'
     message: 'This retry may repeat something that is not safe to repeat'
+    severity: error
     languages: [csharp]
     match:
       any: [{ kind: for_statement }, { kind: while_statement }, { kind: do_statement }]
@@ -168,6 +187,7 @@ rules:
   - id: right-home-for-code
     question: 'The Domain folder is only for business concepts and rules, with no network, file or database access. Does `code` belong in another folder?'
     message: 'This file may belong in another folder'
+    severity: error
     check: file
     languages: [csharp]
     files: ['**/Domain/**']
@@ -182,6 +202,7 @@ rules:
   - id: tests-test-the-claim
     question: 'Does the name of the test in `match` claim something that its assertions would not catch if it were broken?'
     message: 'This test may not check what its name says'
+    severity: error
     languages: [csharp]
     files: ['tests/**']
     match:
@@ -191,6 +212,7 @@ rules:
   - id: thin-controllers
     question: 'Does the controller action in `code` apply business rules itself, instead of only checking the request, calling a service and returning the result?'
     message: 'This action may contain business logic that belongs in a service'
+    severity: error
     check: function
     languages: [csharp]
     files: ['**/Controllers/*Controller.cs']
@@ -198,6 +220,7 @@ rules:
   - id: timeouts-on-outgoing-calls
     question: '`HttpClient` calls time out after 10 seconds in this project, but sockets and streams wait forever unless they are given a cancellation token. Can the call in `match` wait forever?'
     message: 'This call may wait forever'
+    severity: error
     languages: [csharp]
     files: ['**/Infrastructure/**']
     match: { kind: await_expression, regex: '\.(Connect|Read|Send|Get|Post|Put)\w*Async\(' }
@@ -212,6 +235,7 @@ rules:
   - id: use-our-abstractions
     question: 'Our wrappers are `IClock` for the time and `IFileStore` for saving files. Does `match` bypass them, in a class that does not implement either one?'
     message: 'This may bypass one of our wrappers'
+    severity: error
     check: file
     languages: [csharp]
     match: { kind: member_access_expression, regex: '^(System\.IO\.)?(DateTime(Offset)?\.(Utc)?Now|File\.Write\w+)$' }

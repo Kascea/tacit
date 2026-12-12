@@ -1,13 +1,10 @@
-use std::fmt::{self, Write};
+use std::fmt::Write;
 use std::io::IsTerminal;
 use std::path::Path;
 use std::time::Duration;
 
 use anyhow::Result;
-use miette::{
-    Diagnostic, GraphicalReportHandler, GraphicalTheme, LabeledSpan, NamedSource, SourceCode,
-};
-use tacit::candidate::{Candidate, Position, Range};
+use tacit::candidate::Candidate;
 use tacit::finder::Skipped;
 use tacit::run::{Finding, NotJudged, Outcome, Report};
 
@@ -22,7 +19,8 @@ pub struct Summary<'a> {
     pub coverage: bool,
 }
 
-/// The same output everywhere: in a terminal, in CI and in a file.
+/// The same output everywhere: in a terminal, in CI and in a file. Findings
+/// are grouped by outcome, then by rule, with a block for each rule.
 pub fn render(
     findings: &[Finding],
     report: &Report,
@@ -31,124 +29,161 @@ pub fn render(
     root: &Path,
     quiet: bool,
 ) -> Result<String> {
+    let style = Style::detect();
+    let mut shown: Vec<&Finding> = findings
+        .iter()
+        .filter(|finding| !quiet || finding.outcome == Outcome::Error)
+        .collect();
+    shown.sort_by_key(|finding| (rank(finding.outcome), &finding.rule));
+
     let mut out = String::new();
-    for finding in findings {
-        if !quiet || finding.outcome == Outcome::Error {
-            write_frame(&mut out, finding, root)?;
-            out.push('\n');
-        }
+    for group in shown.chunk_by(|a, b| a.rule == b.rule && a.outcome == b.outcome) {
+        write_rule(&mut out, group, root, &style)?;
+    }
+    if !shown.is_empty() {
+        out.push_str(&rule_line(&style));
+        out.push_str("\n\n");
     }
     Ok(out + &summary_lines(findings, report, candidates, summary))
 }
 
-/// CI logs show colors but are not terminals, so miette would draw plain text.
-fn theme() -> GraphicalTheme {
-    themed(std::io::stdout().is_terminal())
+const WIDTH: usize = 80;
+
+fn rule_line(style: &Style) -> String {
+    style.dim(&"─".repeat(WIDTH))
 }
 
-fn themed(terminal: bool) -> GraphicalTheme {
-    let set = |name| std::env::var_os(name).is_some_and(|value| !value.is_empty());
-    let color = !set("NO_COLOR") && (terminal || set("CI"));
-    let mut theme = if color {
-        GraphicalTheme::unicode()
-    } else {
-        GraphicalTheme::unicode_nocolor()
+fn rank(outcome: Outcome) -> u8 {
+    match outcome {
+        Outcome::Error => 0,
+        Outcome::Warning => 1,
+        Outcome::Review => 2,
+    }
+}
+
+/// One rule's block: a line across, the outcome and rule, its message, and
+/// then each place it was found.
+fn write_rule(out: &mut String, group: &[&Finding], root: &Path, style: &Style) -> Result<()> {
+    let first = group[0];
+    let label = match first.outcome {
+        Outcome::Error => style.paint("1;31", "ERROR"),
+        Outcome::Warning => style.paint("1;33", "WARNING"),
+        Outcome::Review => style.paint("1;36", "REVIEW"),
     };
-    theme.characters.advice = "?".into();
-    theme
-}
-
-/// A finding in the shape miette draws.
-#[derive(Debug)]
-struct Frame<'a> {
-    finding: &'a Finding,
-    /// The file, and a label for each line the finding points at.
-    source: Option<(NamedSource<String>, Vec<LabeledSpan>)>,
-}
-
-impl fmt::Display for Frame<'_> {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "tacit({}): {}", self.finding.rule, self.finding.message)
+    let _ = writeln!(out, "{}", rule_line(style));
+    let _ = writeln!(out, "{label}  {}", style.paint("1", &first.rule));
+    let _ = writeln!(out, "{}", first.message);
+    if first.outcome == Outcome::Review {
+        let _ = writeln!(
+            out,
+            "{}",
+            style.dim("The model was unsure about these. A person should look.")
+        );
     }
-}
-
-impl std::error::Error for Frame<'_> {}
-
-impl Diagnostic for Frame<'_> {
-    fn severity(&self) -> Option<miette::Severity> {
-        Some(match self.finding.outcome {
-            Outcome::Error => miette::Severity::Error,
-            Outcome::Warning => miette::Severity::Warning,
-            Outcome::Review => miette::Severity::Advice,
-        })
+    for finding in group {
+        out.push('\n');
+        write_place(out, finding, root, style)?;
     }
-
-    fn help<'a>(&'a self) -> Option<Box<dyn fmt::Display + 'a>> {
-        let Finding {
-            score,
-            report,
-            escalate,
-            model,
-            ..
-        } = self.finding;
-        let help = match self.finding.outcome {
-            Outcome::Review => format!(
-                "score {score:.2}, below report ({report:.2}) but at or above escalate ({escalate:.2}): needs a person to look · {model}"
-            ),
-            _ => format!("score {score:.2} (reports at ≥ {report:.2}) · {model}"),
-        };
-        Some(Box::new(match self.finding.located {
-            Some(located) => format!("{help} · line chosen with probability {located:.2}"),
-            None => help,
-        }))
-    }
-
-    fn source_code(&self) -> Option<&dyn SourceCode> {
-        self.source
-            .as_ref()
-            .map(|(source, _)| source as &dyn SourceCode)
-    }
-
-    fn labels(&self) -> Option<Box<dyn Iterator<Item = LabeledSpan> + '_>> {
-        let (_, labels) = self.source.as_ref()?;
-        Some(Box::new(labels.iter().cloned()))
-    }
-}
-
-fn write_frame(out: &mut String, finding: &Finding, root: &Path) -> Result<()> {
-    let text = std::fs::read_to_string(root.join(&finding.file))?;
-    let ranges = std::iter::once(finding.range).chain(finding.also.iter().copied());
-    let labels: Vec<LabeledSpan> = ranges
-        .filter_map(|range| byte_span(&text, range))
-        .enumerate()
-        .map(|(index, (start, length))| match index {
-            0 => LabeledSpan::new(None, start, length),
-            _ => LabeledSpan::new(Some("also here".into()), start, length),
-        })
-        .collect();
-    let source = (!labels.is_empty()).then(|| (NamedSource::new(&finding.file, text), labels));
-    GraphicalReportHandler::new_themed(theme())
-        .with_links(false)
-        .with_width(100)
-        .render_report(out, &Frame { finding, source })?;
+    out.push('\n');
     Ok(())
 }
 
-fn byte_span(text: &str, range: Range) -> Option<(usize, usize)> {
-    let offset = |position: Position| {
-        let line_start = match position.line {
-            1 => 0,
-            line => text.match_indices('\n').nth(line - 2)?.0 + 1,
-        };
-        let line = text[line_start..].split('\n').next()?;
-        let column = line
-            .char_indices()
-            .nth(position.col - 1)
-            .map_or(line.len(), |(index, _)| index);
-        Some(line_start + column)
+/// The file and line, then the code with the lines found marked.
+fn write_place(out: &mut String, finding: &Finding, root: &Path, style: &Style) -> Result<()> {
+    let text = std::fs::read_to_string(root.join(&finding.file))?;
+    let lines: Vec<&str> = text.lines().collect();
+    let (start, end) = (finding.range.start.line, finding.range.end.line);
+    let place = style.paint("36", &format!("{}:{start}", finding.file));
+    let sure = style.dim(&format!("[{:.0}%]", finding.score * 100.0));
+    let _ = writeln!(out, "  {place}  {sure}");
+
+    // A short span gets a line of context on each side; a long one, such as
+    // a whole function, shows only its first lines.
+    const LONG: usize = 5;
+    const SHOWN: usize = 3;
+    let long = end - start + 1 > LONG;
+    let (first, last) = if long {
+        (start, start + SHOWN - 1)
+    } else {
+        (start.saturating_sub(1).max(1), (end + 1).min(lines.len()))
     };
-    let start = offset(range.start)?;
-    Some((start, offset(range.end)?.checked_sub(start)?))
+    let digits = last.to_string().len();
+    for number in first..=last {
+        let Some(line) = lines.get(number - 1) else {
+            break;
+        };
+        let marked = (start..=end).contains(&number);
+        let marker = if marked {
+            style.paint("1;31", "▶")
+        } else {
+            " ".into()
+        };
+        let code = clip(&line.replace('\t', "    "));
+        let code = if marked { code } else { style.dim(&code) };
+        let _ = writeln!(
+            out,
+            "  {marker} {} {code}",
+            style.dim(&format!("{number:>digits$} │"))
+        );
+    }
+    if long {
+        let more = end - last;
+        let _ = writeln!(
+            out,
+            "    {} {}",
+            " ".repeat(digits),
+            style.dim(&format!("… {more} more lines"))
+        );
+    }
+    if !finding.also.is_empty() {
+        let mut also: Vec<usize> = finding.also.iter().map(|range| range.start.line).collect();
+        also.sort_unstable();
+        also.dedup();
+        let numbers: Vec<String> = also.iter().map(usize::to_string).collect();
+        let word = if numbers.len() == 1 { "line" } else { "lines" };
+        let also = format!("Also at {word} {}", numbers.join(", "));
+        let _ = writeln!(out, "  {}", style.dim(&also));
+    }
+    Ok(())
+}
+
+fn clip(line: &str) -> String {
+    const MAX: usize = WIDTH + 20;
+    match line.char_indices().nth(MAX) {
+        Some((index, _)) => format!("{}…", &line[..index]),
+        None => line.to_string(),
+    }
+}
+
+/// Colors in a terminal, and in CI logs, which show colors but are not
+/// terminals. Never with NO_COLOR.
+struct Style {
+    color: bool,
+}
+
+impl Style {
+    fn detect() -> Self {
+        Self::new(std::io::stdout().is_terminal())
+    }
+
+    fn new(terminal: bool) -> Self {
+        let set = |name| std::env::var_os(name).is_some_and(|value| !value.is_empty());
+        Self {
+            color: !set("NO_COLOR") && (terminal || set("CI")),
+        }
+    }
+
+    fn paint(&self, code: &str, text: &str) -> String {
+        if self.color {
+            format!("\x1b[{code}m{text}\x1b[0m")
+        } else {
+            text.to_string()
+        }
+    }
+
+    fn dim(&self, text: &str) -> String {
+        self.paint("2", text)
+    }
 }
 
 fn summary_lines(
@@ -323,14 +358,5 @@ mod tests {
         };
         assert_eq!(cost(&report), "1,234,567 tokens · $0.0519");
         assert_eq!(cost(&Report::default()), "0 tokens · $0.0000");
-    }
-
-    #[test]
-    fn spans_count_characters_not_bytes() {
-        let range = Range {
-            start: Position { line: 2, col: 3 },
-            end: Position { line: 2, col: 5 },
-        };
-        assert_eq!(byte_span("x\né fn\n", range), Some((5, 2)));
     }
 }
