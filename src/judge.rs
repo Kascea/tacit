@@ -5,6 +5,8 @@
 //! `escalate`, ask which line shows it: the lines are numbered, and a Choice
 //! question picks among them (TypeSafe's line-by-line search).
 
+pub mod cache;
+
 use std::collections::{BTreeMap, HashMap};
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -12,10 +14,10 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use anyhow::Result;
 use serde_json::Value;
 
-use crate::cache::{Cache, Judgment, key};
-use crate::candidate::{Candidate, Position, Range};
+use crate::judge::cache::{Cache, Judgment, key};
 use crate::provider::{Answer, Answers, Provider, Question, estimate_tokens};
-use crate::rule::{Rule, Severity};
+use crate::rules::candidate::{Candidate, Position, Range};
+use crate::rules::{Rule, Severity};
 
 /// A Choice question offers at most this many options.
 const MAX_OPTIONS: usize = 255;
@@ -583,8 +585,8 @@ fn ask_all(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::candidate::Position;
     use crate::provider::{Answers, Limits};
+    use crate::rules::candidate::Position;
     use serde_json::json;
 
     /// Answers every yes/no question with the same probability, points at

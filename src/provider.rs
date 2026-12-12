@@ -1,3 +1,7 @@
+//! The model behind the judgments: the questions it answers, and who serves it.
+
+pub mod systemone;
+
 use std::collections::BTreeMap;
 
 use anyhow::Result;

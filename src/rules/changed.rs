@@ -6,7 +6,7 @@ use std::process::Command;
 
 use anyhow::{Context, Result, bail};
 
-use crate::candidate::Candidate;
+use crate::rules::candidate::Candidate;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 struct Hunk {
@@ -135,7 +135,7 @@ fn git(root: &Path, args: &[&str]) -> Result<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::candidate::{Position, Range};
+    use crate::rules::candidate::{Position, Range};
 
     fn touches(changed: &ChangedLines, file: &str, lines: (usize, usize)) -> bool {
         let at = Position {

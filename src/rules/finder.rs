@@ -10,9 +10,9 @@ use globset::GlobSet;
 use ignore::WalkBuilder;
 use serde_json::json;
 
-use crate::candidate::{Candidate, Position, Range};
-use crate::function::{SyntaxNode, is_function, start_with_comment};
-use crate::rule::{Check, Rule, language_name};
+use crate::rules::candidate::{Candidate, Position, Range};
+use crate::rules::function::{SyntaxNode, is_function, start_with_comment};
+use crate::rules::{Check, Rule, language_name};
 
 /// Why a file was not asked about.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -62,7 +62,7 @@ pub fn find_candidates(
             }
             let file = relative_to_root(root, entry.path())?;
             // Tacit's own settings describe the problems it looks for.
-            if entry.file_name() == crate::project::FILE_NAME {
+            if entry.file_name() == crate::config::project::FILE_NAME {
                 continue;
             }
             if excluded.is_match(&file) {

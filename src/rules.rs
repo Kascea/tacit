@@ -1,3 +1,10 @@
+//! Rules from tacit.yaml, and finding the code each one asks about.
+
+pub mod candidate;
+pub mod changed;
+pub mod finder;
+mod function;
+
 use std::path::{Path, PathBuf};
 use std::str::FromStr;
 
@@ -7,7 +14,7 @@ use ast_grep_language::SupportLang;
 use globset::{GlobBuilder, GlobSet, GlobSetBuilder};
 use serde::Deserialize;
 
-use crate::function::has_functions;
+use crate::rules::function::has_functions;
 
 const DEFAULT_REPORT: f64 = 0.85;
 const DEFAULT_ESCALATE: f64 = 0.6;

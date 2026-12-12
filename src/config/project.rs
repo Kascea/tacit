@@ -8,7 +8,7 @@ use ignore::WalkBuilder;
 use serde::Deserialize;
 
 use crate::config::{Config, DEFAULT_MAX_COST_USD, DEFAULT_MAX_PARALLELISM, Privacy, Service};
-use crate::rule::{Rule, RuleSpec};
+use crate::rules::{Rule, RuleSpec};
 
 pub const FILE_NAME: &str = "tacit.yaml";
 

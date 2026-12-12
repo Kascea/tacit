@@ -5,9 +5,9 @@ use std::path::Path;
 
 use ast_grep_core::Language;
 use ast_grep_language::SupportLang;
-use tacit::finder::{find_candidates, lines_of};
-use tacit::project::Project;
-use tacit::rule::Expect;
+use tacit::config::project::Project;
+use tacit::rules::Expect;
+use tacit::rules::finder::{find_candidates, lines_of};
 
 fn check_project(project: &str) {
     let repo = Path::new(concat!(env!("CARGO_MANIFEST_DIR"), ""));

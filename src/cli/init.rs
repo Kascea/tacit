@@ -5,7 +5,7 @@ use std::path::Path;
 
 use anyhow::{Context, Result, bail};
 use tacit::config::Service;
-use tacit::project::FILE_NAME;
+use tacit::config::project::FILE_NAME;
 
 /// The settings, which depend on the provider, come before this.
 const STARTER_RULES: &str = "\
@@ -99,7 +99,7 @@ pub fn run(dir: &Path, provider: Service) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use tacit::project::Project;
+    use tacit::config::project::Project;
 
     #[test]
     fn starter_loads_and_gitignore_is_updated() {

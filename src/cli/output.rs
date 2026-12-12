@@ -4,9 +4,9 @@ use std::path::Path;
 use std::time::Duration;
 
 use anyhow::Result;
-use tacit::candidate::Candidate;
-use tacit::finder::Skipped;
-use tacit::run::{Finding, NotJudged, Outcome, Report};
+use tacit::judge::{Finding, NotJudged, Outcome, Report};
+use tacit::rules::candidate::Candidate;
+use tacit::rules::finder::Skipped;
 
 pub struct Summary<'a> {
     pub files: usize,

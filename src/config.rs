@@ -1,5 +1,7 @@
 //! Settings from the top-level tacit.yaml.
 
+pub mod project;
+
 use std::fmt;
 use std::path::PathBuf;
 use std::str::FromStr;

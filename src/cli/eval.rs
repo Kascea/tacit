@@ -6,14 +6,14 @@ use std::process::ExitCode;
 use anyhow::{Result, ensure};
 use ast_grep_core::Language;
 use ast_grep_language::SupportLang;
-use tacit::cache::Cache;
-use tacit::candidate::Candidate;
 use tacit::config::Config;
-use tacit::finder::{find_candidates, lines_of};
+use tacit::judge::cache::Cache;
+use tacit::judge::{NotJudged, Verdict, judge};
 use tacit::provider::Provider;
-use tacit::rule::{Example, Expect, Rule};
-use tacit::run::{NotJudged, Verdict, judge};
-use tacit::systemone::SystemOne;
+use tacit::provider::systemone::SystemOne;
+use tacit::rules::candidate::Candidate;
+use tacit::rules::finder::{find_candidates, lines_of};
+use tacit::rules::{Example, Expect, Rule};
 
 /// Exit codes: 0 = every label holds, 1 = the model disagrees with a label,
 /// 2 = some label could not be checked.
@@ -102,7 +102,7 @@ pub fn run(
         labels.len() - wrong - unchecked,
         labels.len(),
         config.model_id(),
-        crate::output::cost(&report),
+        super::output::cost(&report),
     );
     Ok(match (wrong, unchecked) {
         (0, 0) => ExitCode::SUCCESS,
